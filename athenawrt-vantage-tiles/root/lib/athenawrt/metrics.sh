@@ -8,7 +8,7 @@ MX_DIR=${MX_DIR:-/tmp/athenawrt-metrics}
 MX_QUERYLOG=${MX_QUERYLOG:-/var/lib/adguardhome/data/querylog.json}
 MX_AGH_LINES=${MX_AGH_LINES:-1000}
 MX_CLASH_PORT=${MX_CLASH_PORT:-9090}
-MX_PROBE_URL=${MX_PROBE_URL:-http://www.gstatic.com/generate_204}
+MX_PROBE_URL=${MX_PROBE_URL:-https://www.gstatic.com/generate_204}
 
 mx_now() { date +%s; }
 mx_uci() { uci -q get "$1" 2>/dev/null; }
@@ -79,7 +79,7 @@ mx_ip_fw() { mx_http https://api.ipify.org | grep -E '^[0-9a-fA-F.:]{3,45}$' | h
 mx_node_delay() {
  local b="$1" n="$2" u="${3:-$MX_PROBE_URL}" d
  [ -n "$n" ] || { echo -1; return 0; }
- d=$(mx_clash --variable "node=$n" --variable "url=$u" --expand-url "$b/proxies/{{node:url}}/delay?url={{url:url}}&timeout=3000" | sed -n 's/.*"delay":\([0-9]*\).*/\1/p')
+ d=$(mx_clash -m 7 --variable "node=$n" --variable "url=$u" --expand-url "$b/proxies/{{node:url}}/delay?url={{url:url}}&timeout=5000" | sed -n 's/.*"delay":\([0-9]*\).*/\1/p')
  echo "${d:--1}"
 }
 
@@ -251,7 +251,7 @@ mx_oclash_slow() {
  # a live delay test of that node, like the delay widgets of the Clash dashboards
  MX_DELAY=-1
  if [ -n "$n" ]; then
-  MX_DELAY=$(mx_clash --variable "node=$n" --variable "url=$MX_PROBE_URL" --expand-url "$1/proxies/{{node:url}}/delay?url={{url:url}}&timeout=3000" | sed -n 's/.*"delay":\([0-9]*\).*/\1/p')
+  MX_DELAY=$(mx_clash -m 7 --variable "node=$n" --variable "url=$MX_PROBE_URL" --expand-url "$1/proxies/{{node:url}}/delay?url={{url:url}}&timeout=5000" | sed -n 's/.*"delay":\([0-9]*\).*/\1/p')
   MX_DELAY=${MX_DELAY:--1}
  fi
  # every flow Clash carries: counted in the raw text, which is far cheaper than parsing it

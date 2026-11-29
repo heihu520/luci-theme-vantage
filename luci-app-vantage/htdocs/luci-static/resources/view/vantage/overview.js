@@ -868,7 +868,7 @@ function atLoadSites() {
 }
 function atPickerSync(root) {
 	var selected = atPicker.draft || atLoadSites();
-	root.querySelector('.vt-at-oc-hint').textContent = _('域名分流 / HTTPS 耗时 · 已选 %d / %d').format(atLoadSites().length, AT_ALL_PROBES.length);
+	root.querySelector('.vt-at-oc-hint').textContent = _('实际分流 / 节点延迟 · 已选 %d / %d').format(atLoadSites().length, AT_ALL_PROBES.length);
 	root.querySelector('.vt-at-picker').hidden = !atPickerOpen;
 	/* Author display:flex overrides the UA [hidden] rule. */
 	root.querySelector('.vt-at-picker').style.display = atPickerOpen ? '' : 'none';
@@ -941,7 +941,7 @@ function atPickerControls(count) {
 	}
 	var root = E('div', { 'data-at-picker-controls': '' }, [
 		E('div', { 'class': 'vt-at-oc-bar' }, [
-			E('span', { 'class': 'vt-at-oc-hint', 'title': _('通过 mihomo 代理端口访问目标域名，关联本次连接的命中规则与节点链；分流链来自追踪连接；HTTPS HEAD 耗时为另一次同域名请求，不是节点 RTT') }, [ _('域名分流 / HTTPS 耗时 · 已选 %d / %d').format(count, AT_ALL_PROBES.length) ]),
+			E('span', { 'class': 'vt-at-oc-hint', 'title': _('通过 mihomo 代理端口访问目标域名，关联本次连接的命中规则与节点链；分流链来自真实域名连接；延迟采用 OpenClash 相同的 mihomo 节点 URL-Test') }, [ _('实际分流 / 节点延迟 · 已选 %d / %d').format(count, AT_ALL_PROBES.length) ]),
 			button('open', [ atSvg('sliders'), _('自定义服务') ])
 		]),
 		E('div', { 'class': 'vt-at-picker' }, [
@@ -1061,13 +1061,8 @@ function paintAthenaTile(id, d, t) {
 			var routeNode = result && result.node ? result.node : _('未捕获分流');
 			var chain = result && Array.isArray(result.chains) ? result.chains.join(' ← ') : '';
 			var routeTitle = chain + (result && result.rule ? ' · ' + result.rule + ': ' + (result.rulePayload || '') : '');
-			var it = result && result.measurement === 'https_head_total' && typeof result.ms === 'number' ? atProbeFromMs(result.ms, dom) : {text: _('待重新测量'), level: 'off'};
-			if (result && (result.request_status === 'http_denied' || result.request_status === 'challenge')) it = {text: 'HTTP ' + result.http_status, level: 'off'};
-			else if (result && result.request_status === 'tls_error') it = {text: _('TLS 失败'), level: 'off'};
-			else if (result && result.request_status === 'http_error') it = {text: 'HTTP ' + result.http_status, level: 'off'};
-			else if (result && result.request_status === 'error') it = {text: _('请求失败'), level: 'off'};
+			var it = result && result.measurement === 'mihomo_node_delay' && typeof result.ms === 'number' ? atProbeFromMs(result.ms, dom) : {text: _('待重新测量'), level: 'off'};
 			if (result && result.status === 'proxy_auth_required') it = {text: _('代理需要认证'), level: 'off'};
-			else if (result && (result.status === 'challenge_or_denied' || result.auto_probe_blocked)) it = {text: 'HTTP ' + result.http_status, level: 'off'};
 			else if (result && result.status === 'ambiguous') it = {text: _('分流不确定'), level: 'off'};
 			else if (result && result.status === 'uncaptured') it = {text: _('未捕获分流'), level: 'off'};
 			var q = atProbeQuality(it, dom);
@@ -1075,9 +1070,9 @@ function paintAthenaTile(id, d, t) {
 			var msBtn = E('button', {
 				'type': 'button',
 				'class': 'vt-at-ms vt-at-ms-btn ' + q.lvl + ' vt-tn' + (atProbeBusy[target] ? ' busy' : ''),
-				'title': _('测量同域名 HTTPS HEAD 请求总耗时；分流链由独立连接追踪')
+				'title': _('mihomo 对实际落地节点测速，使用统一 generate_204 目标，超时 5000 ms')
 			}, [ atProbeBusy[target] ? _('测速中…') : q.txt ]);
-			if (atProbeBusy[target] || (result && (result.status === 'challenge_or_denied' || result.auto_probe_blocked))) msBtn.disabled = true; else msBtn.addEventListener('click', function() { atRunProbe(target, dom, msBtn, meter, null); });
+			if (atProbeBusy[target]) msBtn.disabled = true; else msBtn.addEventListener('click', function() { atRunProbe(target, dom, msBtn, meter, null); });
 			return E('div', { 'class': 'vt-at-probe' }, [
 				E('div', { 'class': 'vt-at-probe-top' }, [
 					E('div', { 'class': 'vt-at-brand' }, [
