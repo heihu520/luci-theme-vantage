@@ -1,0 +1,14 @@
+{
+	"vantage-tile-agh": {
+		"description": "Vantage dashboard: the AdGuard Home tile (vantage.tile.agh status, read-only)",
+		"read": { "ubus": { "vantage.tile.agh": [ "status" ] } }
+	},
+	"vantage-tile-dnslink": {
+		"description": "Vantage dashboard: the DNS chain tile (vantage.tile.dnslink status, read-only)",
+		"read": { "ubus": { "vantage.tile.dnslink": [ "status" ] } }
+	},
+	"vantage-tile-oclash": {
+		"description": "Vantage dashboard: the OpenClash tile (vantage.tile.oclash status, read-only)",
+		"read": { "ubus": { "vantage.tile.oclash": [ "status" ] } }
+	}
+}

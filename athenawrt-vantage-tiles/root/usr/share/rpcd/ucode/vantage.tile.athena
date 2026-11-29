@@ -1,0 +1,191 @@
+// AthenaWrt tiles for the Vantage dashboard (provider tiles, docs/TILES.md of luci-theme-vantage):
+//   vantage.tile.oclash   OpenClash: node, delay, speed, connections
+//   vantage.tile.agh      AdGuard Home: queries, blocked, cache, devices (router's own queries kept apart)
+//   vantage.tile.dnslink  DNS chain and failover
+// The dashboard asks each `status` with its slow poll and draws the answer itself, as text. It runs inside rpcd, which
+// answers nothing else meanwhile, so this only reads: uci, procd's service list, dnsmasq's metrics, and small files that
+// /usr/libexec/athenawrt/metrics-loop keeps in /tmp/athenawrt-metrics. It starts no program and uses no network.
+// Three provider tiles a page is the dashboard's limit; they are shown by id: agh, dnslink, oclash.
+'use strict';
+
+import { connect } from 'ubus';
+import { cursor } from 'uci';
+import { readfile } from 'fs';
+
+// the dashboard asks again after this many seconds, not at every poll
+const EVERY = 10;
+const DIR = '/tmp/athenawrt-metrics/';
+// the collector writes every ten seconds; older than this means it is not running
+const MAX_AGE = 60;
+
+const CHAIN = {
+	dnsmasq: 'Dnsmasq → OpenClash',
+	agh_openclash: 'Dnsmasq → AdGuard → OpenClash',
+	openclash_agh: 'Dnsmasq → OpenClash → AdGuard',
+	agh_direct: 'AdGuard → OpenClash'
+};
+
+// "key=value" lines of one collector file; null when it is missing or stale
+function kv(name) {
+	let t = readfile(DIR + name + '.kv');
+	if (type(t) != 'string')
+		return null;
+	let o = {};
+	for (let l in split(t, '\n')) {
+		let i = index(l, '=');
+		if (i > 0)
+			o[substr(l, 0, i)] = substr(l, i + 1);
+	}
+	let ts = int(o.ts);
+	if (type(ts) != 'int' || ts <= 0 || time() - ts > MAX_AGE)
+		return null;
+	return o;
+}
+
+// a number out of a text value, 0 when it is not one
+function num(v) {
+	let x = (v == null) ? 0 : v * 1;
+	return (x == x) ? x : 0;
+}
+
+function pct(a, b) {
+	return b > 0 ? int(a * 1000 / b) / 10.0 : 0;
+}
+
+function running(bus, name) {
+	let r = bus ? bus.call('service', 'list', { name: name }) : null;
+	let inst = (type(r) == 'object' && type(r[name]) == 'object') ? r[name].instances : null;
+	if (type(inst) != 'object')
+		return false;
+	for (let k in inst)
+		if (type(inst[k]) == 'object' && inst[k].running === true)
+			return true;
+	return false;
+}
+
+function empty(title, icon, note, page) {
+	return { v: 1, title: title, icon: icon, state: 'off', note: note, every: EVERY, page: page, items: [] };
+}
+
+// one "access check" of the OpenClash page: milliseconds with a colour, or "timed out".
+// good / slow are the limits (ms) of a site of that kind: a foreign one goes through the node and is slower by nature
+function check(label, v, good, slow) {
+	let ms = num(v);
+	if (v == null || v == '' || ms < 0)
+		return { label: label, text: '超时', level: 'err' };
+	return { label: label, value: ms, unit: 'ms', level: ms < good ? 'ok' : (ms < slow ? 'warn' : 'err'), trend: true };
+}
+
+function oclash() {
+	let k = kv('oclash');
+	let page = 'admin/services/openclash';
+	if (!k)
+		return empty('OpenClash', 'signal', '数据采集未运行', page);
+	if (k.up != '1')
+		return empty('OpenClash', 'signal', 'OpenClash 未运行', page);
+
+	let delay = num(k.delay);
+	let unknownNode = k.node == null || k.node == '';
+	let timeout = !unknownNode && (k.delay == null || delay < 0);
+	let dlevel = unknownNode ? 'off' : (timeout ? 'err' : (delay < 200 ? 'ok' : (delay < 500 ? 'warn' : 'err')));
+	// Eight items at most; an unrecognized node is not a measured timeout.
+	let items = [
+		{ label: '当前节点', text: unknownNode ? '未识别' : k.node, level: unknownNode ? 'off' : 'ok' }
+	];
+	if (unknownNode)
+		push(items, { label: '节点延迟', text: '无法识别节点', level: 'off' });
+	else if (timeout)
+		push(items, { label: '节点延迟', text: '超时', level: 'err' });
+	else
+		push(items, { label: '节点延迟', value: delay, unit: 'ms', level: dlevel, trend: true });
+	push(items,
+		{ label: '国内出口 IP', text: (k.ip_cn != null && k.ip_cn != '') ? k.ip_cn : '获取中', level: (k.ip_cn != null && k.ip_cn != '') ? 'ok' : 'off' },
+		{ label: '国外出口 IP', text: (k.ip_fw != null && k.ip_fw != '') ? k.ip_fw : '获取中', level: (k.ip_fw != null && k.ip_fw != '') ? 'ok' : 'off' },
+		check('百度搜索', k.c_baidu, 300, 800),
+		check('网易云音乐', k.c_music, 300, 800),
+		check('GitHub', k.c_github, 1000, 2000),
+		check('YouTube', k.c_youtube, 1000, 2000));
+
+	let slow = false;
+	for (let it in items)
+		if (it.level == 'warn' || it.level == 'err')
+			slow = true;
+	return {
+		v: 1, title: 'OpenClash', icon: 'signal', every: EVERY, page: page, items: items,
+		state: unknownNode ? 'warn' : (timeout ? 'err' : (slow ? 'warn' : 'ok'))
+	};
+}
+
+function agh() {
+	let bus = connect();
+	let k = kv('agh');
+	let page = 'admin/services/adguardhome';
+	if (!running(bus, 'adguardhome'))
+		return empty('AdGuard Home', 'lock', 'AdGuard Home 未运行', page);
+	if (!k)
+		return empty('AdGuard Home', 'lock', '数据采集未运行', page);
+	if (k.nolog == '1')
+		return empty('AdGuard Home', 'lock', '查询日志尚未写盘，稍后更新', page);
+
+	let n = num(k.n), blocked = num(k.blocked), ms = num(k.ms);
+	return {
+		v: 1, title: 'AdGuard Home', icon: 'lock', state: 'ok', every: EVERY, page: page,
+		note: '最近 1000 条记录，日志写盘后更新',
+		items: [
+			{ label: '下游查询', value: n },
+			{ label: '已拦截', value: blocked },
+			{ label: '拦截率', value: pct(blocked, n), unit: '%', max: 100 },
+			{ label: '缓存命中', value: pct(num(k.hit), n), unit: '%', max: 100 },
+			{ label: '平均耗时', value: ms, unit: 'ms', level: ms > 200 ? 'warn' : 'ok', trend: true },
+			{ label: '下游设备', value: num(k.clients) },
+			{ label: '本机自身查询', value: num(k.local), level: 'off' },
+			{ label: '最常拦截', text: (k.top != null && k.top != '') ? k.top : '无' }
+		]
+	};
+}
+
+function dnslink() {
+	let bus = connect();
+	let u = cursor();
+	let k = kv('dns');
+	let mode = u.get('athenawrt_dns', 'chain', 'mode');
+	let applied = u.get('athenawrt_dns', 'chain', 'applied') == '1';
+	let failover = u.get('athenawrt_dns', 'main', 'enabled') == '1';
+	let degraded = u.get('athenawrt_dns', 'state', 'degraded') == '1';
+	let page = 'admin/services/athenawrt-svc-dns';
+
+	let chain = applied ? (CHAIN[mode] ?? mode ?? '未知') : 'Dnsmasq';
+	// the chain goes in the note, a full-width line under the head: in a one-column tile a bold value is cut short
+	let items = [
+		{ label: 'DNS 容灾', text: !failover ? '未开启' : (degraded ? '已降级为直连' : '正常'), level: !failover ? 'off' : (degraded ? 'err' : 'ok') }
+	];
+	let p53 = k ? k.p53 == '1' : null, p7874 = k ? k.p7874 == '1' : null;
+	if (k) {
+		push(items,
+			{ label: 'DNS 入口 53', text: p53 ? '监听中' : '未监听', level: p53 ? 'ok' : 'err' },
+			{ label: 'OpenClash DNS', text: p7874 ? '监听中' : '未监听', level: p7874 ? 'ok' : 'warn' });
+	}
+	// dnsmasq's own counters (its metrics over ubus, answered from memory)
+	let m = bus ? bus.call('dnsmasq', 'metrics') : null;
+	if (type(m) == 'object') {
+		let c = (x) => (type(m[x]) == 'int' && m[x] >= 0) ? m[x] : 0;
+		let cached = c('dns_local_answered'), forwarded = c('dns_queries_forwarded');
+		let asked = cached + forwarded + c('dns_auth_answered') + c('dns_stale_answered');
+		push(items,
+			{ label: 'Dnsmasq 查询', value: asked, rate: true, trend: true },
+			{ label: '缓存命中', value: pct(cached, cached + forwarded), unit: '%', max: 100 },
+			{ label: '未应答', value: c('dns_unanswered'), level: c('dns_unanswered') > 0 ? 'warn' : 'ok' });
+	}
+
+	let state = degraded ? 'err' : ((k && (!p53 || (applied && !p7874))) ? 'warn' : 'ok');
+	let answer = { v: 1, title: 'DNS 链路', icon: 'globe', state: state, every: EVERY, page: page, items: items, note: chain };
+	if (degraded)
+		answer.note = chain + ' · 容灾已接管';
+	return answer;
+}
+
+return {
+	'vantage.tile.agh': { status: { call: agh } },
+	'vantage.tile.dnslink': { status: { call: dnslink } },
+	'vantage.tile.oclash': { status: { call: oclash } }
+};

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Keeps the small files the Vantage dashboard tiles read (see /lib/athenawrt/metrics.sh).
+# Speed and memory every round, the node, its delay and the connection count every third round.
+. /lib/athenawrt/metrics.sh
+i=0
+while :; do
+ slow=0
+ [ $((i % 3)) -ne 0 ] || slow=1
+ mx_oclash "$slow" || :
+ mx_agh || :
+ mx_dns || :
+ i=$((i + 1))
+ sleep 10
+done

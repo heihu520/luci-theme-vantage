@@ -740,6 +740,391 @@ function tileMeter(x) {
 	return E('span', { 'class': 'vt-bar vt-ext-bar' }, [ f ]);
 }
 
+/* AthenaWrt custom renderer for its three provider tiles (agh, dnslink, oclash).
+   All other provider tiles keep Vantage's default text renderer unchanged. */
+var ATHENA_SVG = {
+	baidu: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="8.6" cy="6.6" rx="1.9" ry="2.5" transform="rotate(-14 8.6 6.6)"/><ellipse cx="15.4" cy="6.6" rx="1.9" ry="2.5" transform="rotate(14 15.4 6.6)"/><ellipse cx="4.7" cy="11.2" rx="1.8" ry="2.3" transform="rotate(-28 4.7 11.2)"/><ellipse cx="19.3" cy="11.2" rx="1.8" ry="2.3" transform="rotate(28 19.3 11.2)"/><path d="M12 10.6c-2.85 0-5.45 2.4-5.45 5.05 0 2.05 1.48 3.35 3.4 3.35.98 0 1.48-.32 2.05-.32s1.07.32 2.05.32c1.92 0 3.4-1.3 3.4-3.35 0-2.65-2.6-5.05-5.45-5.05z"/></svg>',
+	netease: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2" fill="currentColor" fill-opacity=".11"/><path d="M14.8 7.6v6.9a2.55 2.55 0 1 1-1.9-2.46V8.4l-4.2 1v5.8a2.3 2.3 0 1 1-1.7-2.2"/><path d="M8.7 10.6l6.1-1.4"/></svg>',
+	github: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>',
+	youtube: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.58 7.19a2.5 2.5 0 0 0-1.76-1.77C18.25 5 12 5 12 5s-6.25 0-7.82.42a2.5 2.5 0 0 0-1.76 1.77C2 8.77 2 12 2 12s0 3.23.42 4.81a2.5 2.5 0 0 0 1.76 1.77C5.75 19 12 19 12 19s6.25 0 7.82-.42a2.5 2.5 0 0 0 1.76-1.77C22 15.23 22 12 22 12s0-3.23-.42-4.81zM10 15V9l5.2 3L10 15z"/></svg>',
+	google: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.25-.94 2.31-2 3.02v2.5h3.23c1.89-1.74 2.98-4.3 2.98-7.34 0-.38-.04-.74-.1-1.1z"/><path d="M12.17 21c2.7 0 4.96-.9 6.62-2.43l-3.23-2.5c-.9.6-2.04.96-3.39.96-2.6 0-4.8-1.76-5.59-4.12H3.24v2.59A10 10 0 0 0 12.17 21z" fill-opacity=".82"/><path d="M6.58 12.91a5.98 5.98 0 0 1 0-3.82V6.5H3.24a10 10 0 0 0 0 9l3.34-2.59z" fill-opacity=".68"/><path d="M12.17 4.97c1.47 0 2.79.5 3.83 1.5l2.87-2.87C17.13 1.98 14.87 1 12.17 1a10 10 0 0 0-8.93 5.5l3.34 2.59c.79-2.36 2.99-4.12 5.59-4.12z" fill-opacity=".9"/></svg>',
+	openai: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1" fill="currentColor" fill-opacity=".2"/><path d="M12 3.5a4.2 4.2 0 0 1 4.1 3.3 4.2 4.2 0 0 1 2.9 6.6 4.2 4.2 0 0 1-4.8 6.4 4.2 4.2 0 0 1-6.5-1.6A4.2 4.2 0 0 1 5 11.4 4.2 4.2 0 0 1 9.6 4.6 4.2 4.2 0 0 1 12 3.5Z"/></svg>',
+	telegram: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.4 4.2 2.9 11.4c-.8.3-.8 1.5.1 1.8l4.7 1.5 1.8 5.4c.2.7 1.1.9 1.6.4l2.7-2.7 4.8 3.5c.6.4 1.5.1 1.7-.7l3.1-15.1c.2-.9-.7-1.6-2-1.3zm-3.2 3.5-8.1 7.2-.4 3.2-1.2-3.7 9.7-6.7z"/></svg>',
+	steam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6.5" width="19" height="11" rx="5.5" fill="currentColor" fill-opacity=".13"/><path d="M7.5 12h3M9 10.5v3"/><circle cx="15.2" cy="11" r=".9" fill="currentColor" stroke="none"/><circle cx="17.2" cy="13" r=".9" fill="currentColor" stroke="none"/></svg>',
+	bilibili: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6.5" width="18" height="12.5" rx="3.2" fill="currentColor" fill-opacity=".12"/><path d="M8.5 3.5 10.5 6.5M15.5 3.5 13.5 6.5M9 11.5v2M15 11.5v2"/></svg>',
+	wechat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 15.5c-3.6 0-6.5-2.3-6.5-5.2S5.9 5 9.5 5s6.5 2.3 6.5 5.3c0 .6-.1 1.2-.3 1.7" fill="currentColor" fill-opacity=".12"/><path d="M15 19c-3 0-5.5-1.9-5.5-4.3s2.5-4.2 5.5-4.2 5.5 1.9 5.5 4.2c0 1-.4 1.9-1.2 2.6l.6 2-2.2-.8c-.8.3-1.7.5-2.7.5Z" fill="currentColor" fill-opacity=".14"/><circle cx="7.6" cy="9.5" r=".8" fill="currentColor" stroke="none"/><circle cx="11.4" cy="9.5" r=".8" fill="currentColor" stroke="none"/></svg>',
+	claude: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg>',
+	netflix: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20V4l10 16V4"/></svg>',
+	twitter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 4.5 19.5 19.5M19.5 4.5 4.5 19.5"/></svg>',
+	discord: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 6.5c2.5-.8 6.5-.8 9 0l2 3.5c.8 2.2.8 4.8 0 7l-3.5 1.5-1-1.5h-4l-1 1.5-3.5-1.5c-.8-2.2-.8-4.8 0-7l2-3.5Z" fill="currentColor" fill-opacity=".12"/><circle cx="9.5" cy="12.5" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12.5" r="1" fill="currentColor" stroke="none"/></svg>',
+	apple: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2 1.6-3 1.7-3.1-1-1.4-2.4-1.6-3-1.6-1.3-.1-2.5.8-3.1.8-.6 0-1.6-.8-2.7-.8-1.4 0-2.6.8-3.3 2-1.4 2.5-.4 6.2 1 8.2.7 1 1.5 2.1 2.5 2 1 0 1.4-.7 2.6-.7 1.2 0 1.6.7 2.6.7 1.1 0 1.8-1 2.5-2 .8-1.1 1.1-2.2 1.1-2.3 0 0-1.9-.7-1.9-3.2ZM14.3 6.3c.6-.7 1-1.7.9-2.8-.9 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.6 1 .1 2-.5 2.5-1.1Z"/></svg>',
+	bybit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5.5h5.5a3 3 0 0 1 0 6H6v-6Zm0 6h6a3.2 3.2 0 0 1 0 6.5H6v-6.5Z" fill="currentColor" fill-opacity=".12"/><path d="M17.5 6.5v11"/></svg>',
+	sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="17" r="2" fill="currentColor"/></svg>',
+	plane: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 2.5 10.5 13.5"/><path d="M21.5 2.5 14.5 21.5 10.5 13.5 2.5 9.5 21.5 2.5Z" fill="currentColor" fill-opacity=".14"/></svg>',
+	pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z" fill="currentColor" fill-opacity=".14"/><circle cx="12" cy="10" r="2.8"/></svg>',
+	globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".12"/><path d="M3 12h18M12 3a13.5 13.5 0 0 1 3.6 9A13.5 13.5 0 0 1 12 21a13.5 13.5 0 0 1-3.6-9A13.5 13.5 0 0 1 12 3Z"/></svg>',
+	shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 20 6v6c0 5.3-3.4 8.7-8 10-4.6-1.3-8-4.7-8-10V6l8-3.5z" fill="currentColor" fill-opacity=".14"/><path d="m9 12.2 2.2 2.2 4.3-4.6"/></svg>',
+	pulse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12h4l2.4-7.5L13 19.5l2.6-7.5h5.9"/></svg>',
+	block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".12"/><path d="m5.6 5.6 12.8 12.8"/></svg>',
+	bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2.5 4 13.5h7l-1 8 10-11.5h-7z" fill="currentColor" fill-opacity=".15"/></svg>',
+	clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".12"/><path d="M12 7v5l3.2 2"/></svg>',
+	device: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.2" fill="currentColor" fill-opacity=".12"/><circle cx="12" cy="18" r="1" fill="currentColor" stroke="none"/></svg>',
+	router: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5" fill="currentColor" fill-opacity=".12"/><circle cx="7" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="11" cy="12" r="1.1" fill="currentColor" stroke="none"/><path d="M15 12h3"/></svg>',
+	alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 20 6v6c0 5.3-3.4 8.7-8 10-4.6-1.3-8-4.7-8-10V6l8-3.5z" fill="currentColor" fill-opacity=".12"/><path d="M12 8.5v4"/><circle cx="12" cy="15.8" r="1" fill="currentColor" stroke="none"/></svg>',
+	port: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5.5" cy="18.5" r="1.5" fill="currentColor" stroke="none"/></svg>',
+	db: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8.5" ry="3" fill="currentColor" fill-opacity=".14"/><path d="M20.5 12c0 1.65-3.8 3-8.5 3s-8.5-1.35-8.5-3"/><path d="M3.5 5.5v13c0 1.65 3.8 3 8.5 3s8.5-1.35 8.5-3v-13"/></svg>',
+	check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".12"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/></svg>',
+	dnsmasq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor" fill-opacity=".16"/><path d="M12 3v2.5M12 18.5V21M5.2 5.2 7 7m10 10 1.8 1.8M3 12h2.5M18.5 12H21M5.2 18.8 7 17m10-10 1.8-1.8"/></svg>'
+};
+function atSvg(k, cls) {
+	var s = E('span', { 'class': 'vt-at-svg' + (cls ? ' ' + cls : '') });
+	s.innerHTML = ATHENA_SVG[k] || ATHENA_SVG.pulse;
+	return s;
+}
+function atLvl(l) { return l === 'err' ? 'err' : (l === 'warn' ? 'warn' : (l === 'off' ? 'off' : 'ok')); }
+function atMap(items) { var m = Object.create(null); items.forEach(function(x) { m[x.label] = x; }); return m; }
+function atMeter(pct, cls) {
+	var w = Math.max(pct > 0 ? 4 : 0, Math.min(100, Math.round(pct)));
+	return E('div', { 'class': 'vt-at-meter' + (cls ? ' ' + cls : '') }, [ E('i', { style: 'width:' + w + '%' }) ]);
+}
+function atProbeQuality(it, dom) {
+	if (it && it.level === 'off') return { lvl: 'off', w: 0, label: it.text || fmt.DASH, txt: it.text || fmt.DASH };
+	if (!it || it.text != null) return { lvl: 'err', w: 10, label: _('超时'), txt: it ? it.text : fmt.DASH };
+	var ms = it.value || 0, lvl = atLvl(it.level);
+	var cap = dom ? 500 : 900, w = Math.max(18, Math.min(96, Math.round((1 - Math.min(ms, cap) / cap) * 85 + 15)));
+	var q = lvl === 'err' ? _('偏慢') : (lvl === 'warn' ? _('一般') : (ms < (dom ? 100 : 220) ? _('极速') : _('良好')));
+	return { lvl: lvl, w: w, label: q, txt: tileValue(it, null) };
+}
+var callAthenaProbe = rpc.declare({ object: 'luci.athenawrt', method: 'probe_latency', params: [ 'target' ], expect: {}, nobatch: true });
+var callAthenaSites = rpc.declare({ object: 'luci.athenawrt', method: 'oclash_probes', expect: {}, nobatch: true });
+var callAthenaSitesSet = rpc.declare({ object: 'luci.athenawrt', method: 'oclash_sites_set', params: [ 'sites' ], expect: {}, nobatch: true });
+var atProbeBusy = Object.create(null);
+var atProbeOver = Object.create(null);
+var atSitesCache = { ts: 0, loading: false, data: null, synced: false };
+var atLastOcTile = null;
+function atRefreshSites() {
+	var now = Date.now();
+	if (atSitesCache.loading || (now - atSitesCache.ts < 8000 && atSitesCache.data)) return;
+	atSitesCache.loading = true;
+	callAthenaSites().then(function(r) {
+		atSitesCache.loading = false;
+		var changed = false;
+		if (r && r.selected && typeof r.selected === 'string') {
+			var parsed = r.selected.split(',').filter(Boolean);
+			if (parsed.length) {
+				var cur = atLoadSites().join(',');
+				if (cur !== parsed.join(',')) {
+					try { window.localStorage.setItem('athena_oclash_sites', JSON.stringify(parsed)); } catch (e) {}
+					changed = true;
+				}
+				atSitesCache.synced = true;
+			}
+		} else if (r && r.ok && !atSitesCache.synced) {
+			atSitesCache.synced = true;
+			var localCur = atLoadSites();
+			if (localCur.join(',') !== AT_DEF_PROBES.join(',')) {
+				callAthenaSitesSet(localCur.join(',')).catch(function() {});
+			}
+		}
+		if (r && r.ok && r.sites) {
+			var hadData = !!atSitesCache.data;
+			atSitesCache.data = r.sites;
+			atSitesCache.ts = Date.now();
+			if (!hadData || changed) {
+				if (atLastOcTile && atLastOcTile.body && atLastOcTile.body.isConnected) {
+					patch(atLastOcTile.body, paintAthenaTile('oclash', atLastOcTile.d, atLastOcTile.t));
+				}
+			}
+		}
+	}).catch(function() { atSitesCache.loading = false; });
+}
+function atProbeFromMs(ms, dom) {
+	if (typeof ms !== 'number' || ms < 0) return { text: _('超时') };
+	var lvl = dom ? (ms > 450 ? 'err' : (ms > 180 ? 'warn' : 'ok')) : (ms > 750 ? 'err' : (ms > 350 ? 'warn' : 'ok'));
+	return { value: ms, unit: 'ms', level: lvl };
+}
+var AT_ALL_PROBES = [
+	[ '百度搜索', 'baidu', true, 'baidu' ],
+	[ '网易云', 'netease', true, 'music' ],
+	[ '哔哩哔哩', 'bilibili', true, 'bilibili' ],
+	[ '微信', 'wechat', true, 'wechat' ],
+	[ 'GitHub', 'github', false, 'github' ],
+	[ 'YouTube', 'youtube', false, 'youtube' ],
+	[ 'Google', 'google', false, 'google' ],
+	[ 'OpenAI', 'openai', false, 'openai' ],
+	[ 'Claude', 'claude', false, 'claude' ],
+	[ 'Telegram', 'telegram', false, 'telegram' ],
+	[ 'Steam', 'steam', false, 'steam' ],
+	[ 'Netflix', 'netflix', false, 'netflix' ],
+	[ 'X / Twitter', 'twitter', false, 'twitter' ],
+	[ 'Discord', 'discord', false, 'discord' ],
+	[ 'Apple', 'apple', false, 'apple' ],
+	[ 'Bybit', 'bybit', false, 'bybit' ]
+];
+var AT_DEF_PROBES = [ 'baidu', 'music', 'github', 'youtube', 'google', 'openai', 'telegram', 'steam' ];
+var atPickerOpen = false;
+function atLoadSites() {
+	try {
+		var raw = window.localStorage.getItem('athena_oclash_sites');
+		if (raw) {
+			var arr = JSON.parse(raw);
+			if (Array.isArray(arr) && arr.length) return arr;
+		}
+	} catch (e) {}
+	return AT_DEF_PROBES.slice();
+}
+function atSaveSites(arr) {
+	try { window.localStorage.setItem('athena_oclash_sites', JSON.stringify(arr)); } catch (e) {}
+	if (Array.isArray(arr) && arr.length) {
+		atSitesCache.synced = true;
+		callAthenaSitesSet(arr.join(',')).catch(function() {});
+	}
+}
+function atApplyProbeDom(target, dom, btn, barEl, qEl, res) {
+	var ok = res && res.ok && typeof res.ms === 'number';
+	var ms = ok ? res.ms : -1;
+	if (target === 'node') {
+		var lvl = ms < 0 ? 'err' : (ms > 500 ? 'err' : (ms > 250 ? 'warn' : 'ok'));
+		btn.className = 'vt-at-pill vt-at-pill-btn ' + lvl;
+		btn.replaceChildren(E('i', {}), ms < 0 ? _('超时') : (ms + ' ms'));
+		return;
+	}
+	var q = atProbeQuality(atProbeFromMs(ms, dom), dom);
+	btn.className = 'vt-at-ms vt-at-ms-btn ' + q.lvl + ' vt-tn';
+	btn.textContent = q.txt;
+	if (barEl) {
+		barEl.className = 'vt-at-meter ' + q.lvl;
+		if (barEl.firstChild) barEl.firstChild.style.width = Math.max(q.w > 0 ? 4 : 0, Math.min(100, Math.round(q.w))) + '%';
+	}
+	if (qEl) qEl.textContent = q.label;
+}
+function atRunProbe(target, dom, btn, barEl, qEl) {
+	if (atProbeBusy[target]) return;
+	atProbeBusy[target] = true;
+	btn.disabled = true;
+	btn.classList.add('busy');
+	if (target === 'node') btn.replaceChildren(E('i', {}), _('测速中…'));
+	else btn.textContent = _('测速中…');
+	callAthenaProbe(target).then(function(res) {
+		atProbeBusy[target] = false;
+		btn.disabled = false;
+		btn.classList.remove('busy');
+		if (res && res.ok && typeof res.ms === 'number') {
+			atProbeOver[target] = { ms: res.ms, ts: Date.now() };
+			if (atSitesCache.data && atSitesCache.data[target]) atSitesCache.data[target].ms = res.ms;
+		}
+		atApplyProbeDom(target, dom, btn, barEl, qEl, res);
+	}).catch(function() {
+		atProbeBusy[target] = false;
+		btn.disabled = false;
+		btn.classList.remove('busy');
+		atApplyProbeDom(target, dom, btn, barEl, qEl, { ok: false });
+	});
+}
+function paintAthenaTile(id, d, t) {
+	var m = atMap(d.items || []);
+	if (id === 'oclash') {
+		atRefreshSites();
+		var sites = atSitesCache.data || {};
+		var node = m['当前节点'], delay = m['节点延迟'], ipCn = m['国内出口 IP'], ipFw = m['国外出口 IP'];
+		var nodeKnown = node && node.text && node.text !== '未识别' && node.text !== '未知';
+		var defNode = nodeKnown ? tileValue(node, null) : _('未识别');
+		var ovNode = nodeKnown && atProbeOver.node && (Date.now() - atProbeOver.node.ts < 12000) ? atProbeOver.node : null;
+		var dMs = ovNode ? ovNode.ms : (delay && delay.value != null ? delay.value : null);
+		var dLvl = !nodeKnown ? 'off' : (ovNode ? (dMs < 0 ? 'err' : (dMs > 500 ? 'err' : (dMs > 250 ? 'warn' : 'ok'))) : (delay ? atLvl(delay.level) : 'off'));
+		var dTxt = !nodeKnown ? _('无法识别节点') : (atProbeBusy.node ? _('测速中…') : (ovNode ? (dMs < 0 ? _('超时') : dMs + ' ms') : (delay ? tileValue(delay, null) : fmt.DASH)));
+		var nodeBtn = E('button', {
+			'type': 'button',
+			'class': 'vt-at-pill vt-at-pill-btn ' + dLvl + (atProbeBusy.node ? ' busy' : ''),
+			'title': nodeKnown ? _('点击实时测速当前落地节点') : _('未识别当前策略组，无法测速')
+		}, [ E('i', {}), dTxt ]);
+		if (!nodeKnown || atProbeBusy.node) nodeBtn.disabled = true;
+		if (nodeKnown) nodeBtn.addEventListener('click', function() { atRunProbe('node', false, nodeBtn, null, null); });
+		var top = E('div', { 'class': 'vt-at-oc-top' }, [
+			E('div', { 'class': 'vt-at-node' }, [
+				E('div', { 'class': 'vt-at-node-l' }, [
+					E('span', { 'class': 'vt-at-ico-box' }, [ atSvg('plane') ]),
+					E('div', { 'class': 'vt-at-node-meta' }, [
+						E('span', {}, [ _('默认出口节点') ]),
+						E('b', { 'title': defNode }, [ defNode ])
+					])
+				]),
+				nodeBtn
+			]),
+			E('div', { 'class': 'vt-at-ips' }, [
+				E('div', { 'class': 'vt-at-ip' }, [
+					E('span', { 'class': 'vt-at-ip-ico cn' }, [ atSvg('pin') ]),
+					E('div', { 'class': 'vt-at-ip-body' }, [
+						E('div', { 'class': 'vt-at-ip-h' }, [ E('span', {}, [ _('国内 IP') ]), E('span', { 'class': 'vt-at-tag cn' }, [ 'DIRECT' ]) ]),
+						E('div', { 'class': 'vt-at-ip-v vt-tn' }, [ ipCn ? tileValue(ipCn, null) : fmt.DASH ])
+					])
+				]),
+				E('div', { 'class': 'vt-at-ip' }, [
+					E('span', { 'class': 'vt-at-ip-ico fw' }, [ atSvg('globe') ]),
+					E('div', { 'class': 'vt-at-ip-body' }, [
+						E('div', { 'class': 'vt-at-ip-h' }, [ E('span', {}, [ _('国外 IP') ]), E('span', { 'class': 'vt-at-tag fw' }, [ 'PROXY' ]) ]),
+						E('div', { 'class': 'vt-at-ip-v vt-tn' }, [ ipFw ? tileValue(ipFw, null) : fmt.DASH ])
+					])
+				])
+			])
+		]);
+		var selIds = atLoadSites();
+		var selSet = Object.create(null);
+		selIds.forEach(function(k) { selSet[k] = true; });
+		var PROBES = AT_ALL_PROBES.filter(function(p) { return selSet[p[3]]; });
+		if (!PROBES.length) PROBES = AT_ALL_PROBES.filter(function(p) { return AT_DEF_PROBES.indexOf(p[3]) >= 0; });
+		function rerenderOc(el) {
+			var body = el && el.closest ? el.closest('.vt-tile-body') : null;
+			if (body) {
+				atLastOcTile = { body: body, d: d, t: t };
+				patch(body, paintAthenaTile(id, d, t));
+			}
+		}
+		var cfgBtn = E('button', { 'type': 'button', 'class': 'vt-at-cfg-btn' + (atPickerOpen ? ' on' : '') }, [ atSvg('sliders'), _('自定义服务') ]);
+		cfgBtn.addEventListener('click', function() { atPickerOpen = !atPickerOpen; rerenderOc(cfgBtn); });
+		var ocBar = E('div', { 'class': 'vt-at-oc-bar' }, [
+			E('span', { 'class': 'vt-at-oc-hint', 'title': _('延迟测量参考策略组的落地节点；服务节点按组名推测，不代表逐网站实际分流') }, [ _('节点延迟（策略组参考） · 已选 %d / %d').format(PROBES.length, AT_ALL_PROBES.length) ]),
+			cfgBtn
+		]);
+		var picker = '';
+		if (atPickerOpen) {
+			var allBtn = E('button', { 'type': 'button', 'class': 'vt-at-pact' }, [ _('全选') ]);
+			allBtn.addEventListener('click', function() { atSaveSites(AT_ALL_PROBES.map(function(x) { return x[3]; })); rerenderOc(allBtn); });
+			var defBtn = E('button', { 'type': 'button', 'class': 'vt-at-pact' }, [ _('恢复默认') ]);
+			defBtn.addEventListener('click', function() { atSaveSites(AT_DEF_PROBES.slice()); rerenderOc(defBtn); });
+			var doneBtn = E('button', { 'type': 'button', 'class': 'vt-at-pact' }, [ _('完成') ]);
+			doneBtn.addEventListener('click', function() { atPickerOpen = false; rerenderOc(doneBtn); });
+			picker = E('div', { 'class': 'vt-at-picker' }, [
+				E('div', { 'class': 'vt-at-phead' }, [
+					E('span', {}, [ _('点击勾选要展示的服务（同步保存至路由器，跨设备/升级保留）') ]),
+					E('span', { 'class': 'vt-at-pacts' }, [ allBtn, defBtn, doneBtn ])
+				]),
+				E('div', { 'class': 'vt-at-pchips' }, AT_ALL_PROBES.map(function(p) {
+					var on = !!selSet[p[3]];
+					var ch = E('button', { 'type': 'button', 'class': 'vt-at-pchip' + (on ? ' on' : '') }, [ atSvg(p[1]), _(p[0]) ]);
+					ch.addEventListener('click', function() {
+						var cur = atLoadSites(), i = cur.indexOf(p[3]);
+						if (i >= 0) { if (cur.length > 1) cur.splice(i, 1); } else cur.push(p[3]);
+						atSaveSites(cur);
+						rerenderOc(ch);
+					});
+					return ch;
+				}))
+			]);
+		}
+		var probes = E('div', { 'class': 'vt-at-probes' }, PROBES.map(function(p) {
+			var target = p[3], dom = p[2], s = sites[target] || null;
+			var ov = atProbeOver[target] && (Date.now() - atProbeOver[target].ts < 35000) ? atProbeOver[target] : null;
+			var baseIt = m[p[0] === '网易云' ? '网易云音乐' : p[0]];
+			var it = ov ? atProbeFromMs(ov.ms, dom) : (s && typeof s.ms === 'number' && (s.ms >= 0 || !baseIt || baseIt.value == null) ? atProbeFromMs(s.ms, dom) : baseIt);
+			var q = atProbeQuality(it, dom);
+			var unknownRouteNode = !dom && (!s || !s.node);
+			var routeNode = (s && s.node) ? s.node : (dom ? _('直连') : _('无法识别节点'));
+			var routeTitle = dom ? _('DIRECT 探测目标') : _('参考策略节点（按组名推测）: %s').format(routeNode);
+			if (unknownRouteNode) { it = { text: _('无法识别节点'), level: 'off' }; q = atProbeQuality(it, dom); }
+			var meter = atMeter(q.w, q.lvl);
+			var msBtn = E('button', {
+				'type': 'button',
+				'class': 'vt-at-ms vt-at-ms-btn ' + q.lvl + ' vt-tn' + (atProbeBusy[target] ? ' busy' : ''),
+				'title': _('点击实时测速')
+			}, [ atProbeBusy[target] ? _('测速中…') : q.txt ]);
+			if (unknownRouteNode || atProbeBusy[target]) msBtn.disabled = true; else msBtn.addEventListener('click', function() { atRunProbe(target, dom, msBtn, meter, null); });
+			return E('div', { 'class': 'vt-at-probe' }, [
+				E('div', { 'class': 'vt-at-probe-top' }, [
+					E('div', { 'class': 'vt-at-brand' }, [
+						E('span', { 'class': 'vt-at-bico ' + p[1] }, [ atSvg(p[1]) ]),
+						E('span', { 'class': 'vt-at-bname' }, [ _(p[0]) ])
+					]),
+					msBtn
+				]),
+				E('div', { 'class': 'vt-at-route', 'title': routeTitle }, [
+					E('span', { 'class': 'vt-at-rdir' + (dom ? ' dir' : '') }, [ dom ? 'DIRECT' : '↳' ]),
+					E('span', { 'class': 'vt-at-rname' }, [ routeNode ])
+				]),
+				E('div', { 'class': 'vt-at-pbar' }, [ meter ])
+			]);
+		}));
+		return [ top, ocBar, picker, probes ];
+	}
+	if (id === 'agh') {
+		var q = m['下游查询'], blk = m['已拦截'], rate = m['拦截率'], hit = m['缓存命中'], ms = m['平均耗时'], dev = m['下游设备'], loc = m['本机自身查询'], topd = m['最常拦截'];
+		var msLvl = ms ? atLvl(ms.level) : 'ok';
+		var left = E('div', { 'class': 'vt-at-agh-grid' }, [
+			E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg('pulse'), _('下游查询') ]),
+				E('div', { 'class': 'vt-at-val vt-tn' }, [ q ? tileValue(q, null) : fmt.DASH ]),
+				atMeter(q && q.value > 0 ? Math.min(100, Math.max(12, Math.log10(q.value + 1) * 30)) : 0, 'info')
+			]),
+			E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg('block'), _('已拦截 / 拦截率') ]),
+				E('div', { 'class': 'vt-at-val vt-tn' }, [ blk ? tileValue(blk, null) : '0', ' ', E('small', {}, [ rate ? tileValue(rate, null) : '0%' ]) ]),
+				atMeter(rate && rate.value != null ? rate.value : 0, 'ok')
+			]),
+			E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg('bolt'), _('缓存命中') ]),
+				E('div', { 'class': 'vt-at-val vt-tn' }, [ hit ? tileValue(hit, null) : '0%' ]),
+				atMeter(hit && hit.value != null ? hit.value : 0, 'info')
+			]),
+			E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg('clock'), _('平均耗时') ]),
+				E('div', { 'class': 'vt-at-val vt-tn ' + msLvl }, [ ms ? tileValue(ms, null) : fmt.DASH ]),
+				ms && ms.trend ? tileTrend(t.hist[ms.label] || []) : ''
+			])
+		]);
+		var right = E('div', { 'class': 'vt-at-agh-side' }, [
+			E('div', { 'class': 'vt-at-kv' }, [ E('span', { 'class': 'vt-at-kvl' }, [ atSvg('device'), _('下游活跃设备') ]), E('b', { 'class': 'vt-tn' }, [ dev ? tileValue(dev, null) : '0' ]) ]),
+			E('div', { 'class': 'vt-at-kv' }, [ E('span', { 'class': 'vt-at-kvl' }, [ atSvg('router'), _('本机自身查询') ]), E('b', { 'class': 'vt-tn off' }, [ loc ? tileValue(loc, null) : '0' ]) ]),
+			E('div', { 'class': 'vt-at-kv' }, [ E('span', { 'class': 'vt-at-kvl' }, [ atSvg('alert'), _('最常拦截域名') ]), E('span', { 'class': 'vt-at-chip', 'title': topd ? tileValue(topd, null) : '' }, [ topd ? tileValue(topd, null) : _('无') ]) ])
+		]);
+		return [
+			d.note ? E('p', { 'class': 'vt-hint vt-ext-note' }, [ _(d.note) ]) : '',
+			E('div', { 'class': 'vt-at-agh' }, [ left, right ])
+		];
+	}
+	if (id === 'dnslink') {
+		var note = d.note || 'Dnsmasq', deg = /容灾已接管/.test(note), chainTxt = note.replace(/\s*·\s*容灾已接管/, '').replace(/AdGuard\s*→\s*直连/, 'AdGuard → OpenClash');
+		var parts = chainTxt.split(/\s*→\s*/).filter(Boolean);
+		var topoNodes = [ E('span', { 'class': 'vt-at-topo-lbl' }, [ _('当前链路') ]), E('span', { 'class': 'vt-at-tnode' }, [ atSvg('device'), _('终端设备') ]) ];
+		parts.forEach(function(seg) {
+			topoNodes.push(E('span', { 'class': 'vt-at-tarr' }, [ '→' ]));
+			var ico = /AdGuard/i.test(seg) ? 'shield' : (/OpenClash/i.test(seg) ? 'plane' : (/Dnsmasq/i.test(seg) ? 'dnsmasq' : 'globe'));
+			var act = /AdGuard|OpenClash|Dnsmasq/i.test(seg);
+			topoNodes.push(E('span', { 'class': 'vt-at-tnode' + (deg ? ' err' : (act ? ' ok' : '')) }, [ atSvg(ico), seg ]));
+		});
+		if (deg) topoNodes.push(E('span', { 'class': 'vt-at-pill err' }, [ E('i', {}), _('容灾已接管') ]));
+		var fo = m['DNS 容灾'], p53 = m['DNS 入口 53'], poc = m['OpenClash DNS'], dq = m['Dnsmasq 查询'], dh = m['缓存命中'], du = m['未应答'];
+		var qr = dq && dq.rate ? t.rates[dq.label] : null;
+		function stCell(ico, lbl, it) {
+			var lv = it ? atLvl(it.level) : 'off';
+			return E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg(ico), _(lbl) ]),
+				E('span', { 'class': 'vt-at-pill ' + lv }, [ E('i', {}), it ? tileValue(it, null) : fmt.DASH ])
+			]);
+		}
+		var cells = [
+			stCell('bolt', 'DNS 容灾', fo),
+			stCell('port', 'DNS 入口 :53', p53),
+			stCell('plane', 'OpenClash DNS', poc),
+			E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg('pulse'), _('Dnsmasq 查询') ]),
+				E('div', { 'class': 'vt-at-val vt-tn' + (qr ? '' : ' off') }, [ dq ? tileValue(dq, qr ? qr.rx / 8 : null) : fmt.DASH ]),
+				dq && dq.trend ? tileTrend(t.hist[dq.label] || []) : ''
+			]),
+			E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg('db'), _('缓存命中') ]),
+				E('div', { 'class': 'vt-at-val vt-tn' }, [ dh ? tileValue(dh, null) : fmt.DASH ]),
+				dh && dh.max != null ? atMeter(dh.value / dh.max * 100, 'info') : ''
+			]),
+			E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ atSvg('check'), _('未应答') ]),
+				E('div', { 'class': 'vt-at-val vt-tn ' + (du ? atLvl(du.level) : 'off') }, [ du ? tileValue(du, null) : fmt.DASH ])
+			])
+		];
+		return [ E('div', { 'class': 'vt-at-topo' }, topoNodes), E('div', { 'class': 'vt-at-dns-grid' }, cells) ];
+	}
+	return null;
+}
+
 /* LuCI's own landing pages: luci-mod-dashboard's, where the app's menu.d
    file moves it, and Status -> Overview */
 var LUCI_DASHBOARD = [ 'admin', 'status', 'dashboard' ];
@@ -5450,6 +5835,11 @@ return view.extend({
 		if (!d) {
 			patch(e.body, [ E('p', { 'class': 'vt-empty-inline' }, [ t.state === 'wait' ? _('Waiting for its first report') : t.state === 'bad' ? _('Sent a report that could not be read') : _('Did not answer in time') ]) ]);
 			return;
+		}
+		if (id === 'agh' || id === 'dnslink' || id === 'oclash') {
+			e.tile.classList.add('vt-athena-tile', 'vt-athena-' + id);
+			if (id === 'oclash') atLastOcTile = { body: e.body, d: d, t: t };
+			if (d.items.length) { var custom = paintAthenaTile(id, d, t); if (custom) { patch(e.body, custom); return; } }
 		}
 		patch(e.body, [
 			d.note ? E('p', { 'class': 'vt-hint vt-ext-note' }, [ _(d.note) ]) : '',
