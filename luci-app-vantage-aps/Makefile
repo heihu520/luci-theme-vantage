@@ -17,7 +17,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-vantage-aps
 PKG_VERSION:=1.2.2.2
-PKG_RELEASE:=1001
+PKG_RELEASE:=1002
 PKG_LICENSE:=GPL-3.0-or-later
 
 LUCI_TITLE:=Vantage access points (pairing over SSH)

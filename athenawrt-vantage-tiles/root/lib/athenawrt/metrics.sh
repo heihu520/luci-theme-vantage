@@ -84,89 +84,62 @@ mx_node_delay() {
 }
 
 # $1 = 1 also looks the two addresses up. Deduplicates unique landing nodes via mihomo's /proxies/<node>/delay API.
+mx_site_probe() {
+ MX_SECRET="$(mx_uci openclash.config.dashboard_password)" MX_DIR="$MX_DIR" MX_CLASH_PORT="$MX_CLASH_PORT" \
+  python3 "${MX_SITE_PROBE:-/usr/libexec/athenawrt/site-probe.py}" "$@"
+}
+
 mx_probe() {
- local d v b="http://127.0.0.1:$MX_CLASH_PORT" idx=0 nd key found
- d=${TMPDIR:-/tmp}/mx-probe.$$
- mkdir -p "$d" || return 1
- mx_node_delay "$b" DIRECT http://www.baidu.com > "$d/baidu" &
- mx_node_delay "$b" DIRECT http://music.163.com > "$d/music" &
- mx_node_delay "$b" DIRECT http://www.bilibili.com > "$d/bilibili" &
- mx_node_delay "$b" DIRECT http://weixin.qq.com > "$d/wechat" &
- : > "$d/nodes.map"
- for nd in \
-  "${MX_N_GITHUB:-${MX_NODE:-}}" "${MX_N_YOUTUBE:-${MX_NODE:-}}" "${MX_N_GOOGLE:-${MX_NODE:-}}" \
-  "${MX_N_OPENAI:-${MX_NODE:-}}" "${MX_N_CLAUDE:-${MX_NODE:-}}" "${MX_N_TELEGRAM:-${MX_NODE:-}}" \
-  "${MX_N_STEAM:-${MX_NODE:-}}" "${MX_N_NETFLIX:-${MX_NODE:-}}" "${MX_N_TWITTER:-${MX_NODE:-}}" \
-  "${MX_N_DISCORD:-${MX_NODE:-}}" "${MX_N_APPLE:-${MX_NODE:-}}" "${MX_N_BYBIT:-${MX_NODE:-}}"; do
-  [ -n "$nd" ] || continue
-  found=$(awk -F'\t' -v n="$nd" '$2 == n { print $1; exit }' "$d/nodes.map")
-  if [ -z "$found" ]; then
-   idx=$((idx + 1))
-   printf '%s\t%s\n' "$idx" "$nd" >> "$d/nodes.map"
-   mx_node_delay "$b" "$nd" "$MX_PROBE_URL" > "$d/n_$idx" &
-  fi
- done
- if [ "$1" = 1 ]; then mx_ip_cn > "$d/ipcn" & mx_ip_fw > "$d/ipfw" & fi
- wait
- mx_pick_node_ms() {
-  local id
-  [ -n "$1" ] || { echo -1; return 0; }
-  id=$(awk -F'\t' -v n="$1" '$2 == n { print $1; exit }' "$d/nodes.map")
-  [ -n "$id" ] && cat "$d/n_$id" 2>/dev/null || echo -1
- }
- MX_C_BAIDU=$(cat "$d/baidu" 2>/dev/null); MX_C_MUSIC=$(cat "$d/music" 2>/dev/null)
- MX_C_BILIBILI=$(cat "$d/bilibili" 2>/dev/null); MX_C_WECHAT=$(cat "$d/wechat" 2>/dev/null)
- MX_C_GITHUB=$(mx_pick_node_ms "${MX_N_GITHUB:-${MX_NODE:-}}")
- MX_C_YOUTUBE=$(mx_pick_node_ms "${MX_N_YOUTUBE:-${MX_NODE:-}}")
- MX_C_GOOGLE=$(mx_pick_node_ms "${MX_N_GOOGLE:-${MX_NODE:-}}")
- MX_C_OPENAI=$(mx_pick_node_ms "${MX_N_OPENAI:-${MX_NODE:-}}")
- MX_C_CLAUDE=$(mx_pick_node_ms "${MX_N_CLAUDE:-${MX_NODE:-}}")
- MX_C_TELEGRAM=$(mx_pick_node_ms "${MX_N_TELEGRAM:-${MX_NODE:-}}")
- MX_C_STEAM=$(mx_pick_node_ms "${MX_N_STEAM:-${MX_NODE:-}}")
- MX_C_NETFLIX=$(mx_pick_node_ms "${MX_N_NETFLIX:-${MX_NODE:-}}")
- MX_C_TWITTER=$(mx_pick_node_ms "${MX_N_TWITTER:-${MX_NODE:-}}")
- MX_C_DISCORD=$(mx_pick_node_ms "${MX_N_DISCORD:-${MX_NODE:-}}")
- MX_C_APPLE=$(mx_pick_node_ms "${MX_N_APPLE:-${MX_NODE:-}}")
- MX_C_BYBIT=$(mx_pick_node_ms "${MX_N_BYBIT:-${MX_NODE:-}}")
+ local selected
+ selected=$(mx_uci athenawrt_update.main.oclash_sites)
+ [ -z "$selected" ] || mx_site_probe selected "$selected" >/dev/null
+ # IP address widgets remain separate from the real-domain service requests.
  if [ "$1" = 1 ]; then
-  # a failed lookup keeps the last address
-  v=$(cat "$d/ipcn" 2>/dev/null); [ -z "$v" ] || MX_IP_CN=$v
-  v=$(cat "$d/ipfw" 2>/dev/null); [ -z "$v" ] || MX_IP_FW=$v
+  local v
+  v=$(mx_ip_cn); [ -z "$v" ] || MX_IP_CN=$v
+  v=$(mx_ip_fw); [ -z "$v" ] || MX_IP_FW=$v
  fi
- rm -rf "$d"
- return 0
 }
 
-mx_follow_node() {
- local f="$1" n="$2" kind next i seen=' '
- [ -n "$n" ] || return 0
- i=0
- while [ "$i" -lt 6 ]; do
-  case "$n" in *'"'*|*'\'*) return 0 ;; esac
-  case "$seen" in *" $n "*) return 0 ;; esac
-  seen="$seen$n "
-  kind=$(jsonfilter -i "$f" -e "@.proxies[\"$n\"].type" 2>/dev/null)
-  [ -n "$kind" ] || return 0
-  case "$kind" in Selector|URLTest|Fallback|LoadBalance|Smart)
-   [ "$i" -lt 5 ] || return 0
-   next=$(jsonfilter -i "$f" -e "@.proxies[\"$n\"].now" 2>/dev/null)
-   [ -n "$next" ] || return 0
-   n=$next
-   ;;
-  *) printf '%s' "$n"; return 0 ;;
-  esac
-  i=$((i+1))
- done
- return 0
+# Read the existing /proxies snapshot once per resolution. Object keys, not nested
+# history/provider metadata or a record's first "name", identify Clash policies.
+mx_snapshot_node() {
+ command -v python3 >/dev/null 2>&1 || return 0
+ python3 - "$1" "$2" "$3" <<'PYRESOLVE'
+import json, sys
+
+GROUPS = {'selector', 'urltest', 'fallback', 'loadbalance', 'smart'}
+
+def safe_name(name):
+    return isinstance(name, str) and bool(name) and not any(ord(c) < 32 or ord(c) == 127 for c in name)
+
+def follow(proxies, name):
+    seen = set()
+    for _ in range(6):
+        if not safe_name(name) or name in seen:
+            return ''
+        seen.add(name)
+        item = proxies.get(name)
+        if not isinstance(item, dict) or not isinstance(item.get('type'), str) or not item['type']:
+            return ''
+        if item['type'].casefold() not in GROUPS:
+            return name
+        name = item.get('now')
+    return ''
+
+try:
+    with open(sys.argv[1], encoding='utf-8') as source:
+        proxies = json.load(source).get('proxies', {})
+    result = ''
+    if isinstance(proxies, dict):
+        result = follow(proxies, sys.argv[3])
+    sys.stdout.write(result)
+except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+    pass
+PYRESOLVE
 }
 
-mx_resolve_group() {
- local f="$1" pat="$2" g n
- g=$(awk -v pat="$pat" 'BEGIN{RS="}"} /"now":/{ if (match($0, /"name":"[^"]+"/)) { nm=substr($0,RSTART+8,RLENGTH-9); if (nm ~ pat) {print nm; exit} } }' "$f" 2>/dev/null)
- [ -n "$g" ] || { printf '%s' "${MX_NODE:-}"; return 0; }
- n=$(mx_follow_node "$f" "$g")
- printf '%s' "$n"
-}
+mx_follow_node() { mx_snapshot_node "$1" follow "$2"; }
 
 # ---- OpenClash: node, delay, speed, connections (the slow ones are refreshed less often by the loop)
 # $1 = refresh the node, delay, connection count and the access checks too (1) or only speed and memory (0)
@@ -192,27 +165,7 @@ mx_oclash() {
   printf 'c_baidu=%s\nc_music=%s\nc_github=%s\nc_youtube=%s\n' "${MX_C_BAIDU:--1}" "${MX_C_MUSIC:--1}" "${MX_C_GITHUB:--1}" "${MX_C_YOUTUBE:--1}"
   printf 'ip_cn=%s\nip_fw=%s\n' "${MX_IP_CN:-}" "${MX_IP_FW:-}"
  } | mx_write oclash
- if [ "$1" = 1 ] || [ ! -f "$MX_DIR/oclash_sites.kv" ]; then
-  {
-   printf 'ts=%s\n' "$(mx_now)"
-   printf 'ms_baidu=%s\nnode_baidu=%s\n' "${MX_C_BAIDU:--1}" '直连'
-   printf 'ms_music=%s\nnode_music=%s\n' "${MX_C_MUSIC:--1}" '直连'
-   printf 'ms_bilibili=%s\nnode_bilibili=%s\n' "${MX_C_BILIBILI:--1}" '直连'
-   printf 'ms_wechat=%s\nnode_wechat=%s\n' "${MX_C_WECHAT:--1}" '直连'
-   printf 'ms_github=%s\nnode_github=%s\n' "${MX_C_GITHUB:--1}" "${MX_N_GITHUB:-${MX_NODE:-}}"
-   printf 'ms_youtube=%s\nnode_youtube=%s\n' "${MX_C_YOUTUBE:--1}" "${MX_N_YOUTUBE:-${MX_NODE:-}}"
-   printf 'ms_google=%s\nnode_google=%s\n' "${MX_C_GOOGLE:--1}" "${MX_N_GOOGLE:-${MX_NODE:-}}"
-   printf 'ms_openai=%s\nnode_openai=%s\n' "${MX_C_OPENAI:--1}" "${MX_N_OPENAI:-${MX_NODE:-}}"
-   printf 'ms_claude=%s\nnode_claude=%s\n' "${MX_C_CLAUDE:--1}" "${MX_N_CLAUDE:-${MX_NODE:-}}"
-   printf 'ms_telegram=%s\nnode_telegram=%s\n' "${MX_C_TELEGRAM:--1}" "${MX_N_TELEGRAM:-${MX_NODE:-}}"
-   printf 'ms_steam=%s\nnode_steam=%s\n' "${MX_C_STEAM:--1}" "${MX_N_STEAM:-${MX_NODE:-}}"
-   printf 'ms_netflix=%s\nnode_netflix=%s\n' "${MX_C_NETFLIX:--1}" "${MX_N_NETFLIX:-${MX_NODE:-}}"
-   printf 'ms_twitter=%s\nnode_twitter=%s\n' "${MX_C_TWITTER:--1}" "${MX_N_TWITTER:-${MX_NODE:-}}"
-   printf 'ms_discord=%s\nnode_discord=%s\n' "${MX_C_DISCORD:--1}" "${MX_N_DISCORD:-${MX_NODE:-}}"
-   printf 'ms_apple=%s\nnode_apple=%s\n' "${MX_C_APPLE:--1}" "${MX_N_APPLE:-${MX_NODE:-}}"
-   printf 'ms_bybit=%s\nnode_bybit=%s\n' "${MX_C_BYBIT:--1}" "${MX_N_BYBIT:-${MX_NODE:-}}"
-  } | mx_write oclash_sites
- fi
+
 }
 
 # the group named by the last MATCH rule of the running configuration
@@ -288,22 +241,10 @@ mx_oclash_slow() {
  local f g n kind i
  f=${TMPDIR:-/tmp}/mx-proxies.$$
  mx_clash "$1/proxies" > "$f"
- # follow the groups down to the node that really carries the traffic (names go inside the filter: no URL encoding),
+ # follow the groups down to the node that really carries the traffic using the JSON snapshot,
  # starting from the group the final MATCH rule of the running configuration sends everything else to
  MX_NODE=$(mx_follow_node "$f" "$(mx_top_group)")
  [ -n "$MX_NODE" ] && n=$MX_NODE || n=''
- MX_N_GITHUB=$(mx_resolve_group "$f" 'GitHub|github|开发|Dev')
- MX_N_YOUTUBE=$(mx_resolve_group "$f" 'YouTube|youtube|视频|流媒体|Media')
- MX_N_GOOGLE=$(mx_resolve_group "$f" 'Google|google|谷歌')
- MX_N_OPENAI=$(mx_resolve_group "$f" 'OpenAI|ChatGPT|GPT|AI')
- MX_N_CLAUDE=$(mx_resolve_group "$f" 'Claude|Anthropic|AI|OpenAI')
- MX_N_TELEGRAM=$(mx_resolve_group "$f" 'Telegram|telegram|电报|TG')
- MX_N_STEAM=$(mx_resolve_group "$f" 'Steam|steam|游戏|Game')
- MX_N_NETFLIX=$(mx_resolve_group "$f" 'Netflix|奈飞|流媒体|Media')
- MX_N_TWITTER=$(mx_resolve_group "$f" 'Twitter|推特|X|社交')
- MX_N_DISCORD=$(mx_resolve_group "$f" 'Discord|游戏|社交')
- MX_N_APPLE=$(mx_resolve_group "$f" 'Apple|苹果|iCloud')
- MX_N_BYBIT=$(mx_resolve_group "$f" 'Bybit|bybit|交易所|币圈|Crypto')
  MX_TOTAL=$(jsonfilter -i "$f" -e '@.proxies[@.type!="Selector"&&@.type!="URLTest"&&@.type!="Fallback"&&@.type!="LoadBalance"&&@.type!="Direct"&&@.type!="Reject"&&@.type!="RejectDrop"&&@.type!="Compatible"&&@.type!="Pass"&&@.type!="Smart"].alive' 2>/dev/null | grep -c .)
  MX_ALIVE=$(jsonfilter -i "$f" -e '@.proxies[@.type!="Selector"&&@.type!="URLTest"&&@.type!="Fallback"&&@.type!="LoadBalance"&&@.type!="Direct"&&@.type!="Reject"&&@.type!="RejectDrop"&&@.type!="Compatible"&&@.type!="Pass"&&@.type!="Smart"].alive' 2>/dev/null | grep -c true)
  rm -f "$f"
@@ -344,35 +285,9 @@ mx_kv_update_file() {
 }
 
 mx_sites_json() {
- local f="$MX_DIR/oclash_sites.kv" sel
- sel=$(uci -q get athenawrt_update.main.oclash_sites 2>/dev/null | tr -cd 'a-z,' || :)
- if [ ! -f "$f" ]; then
-  printf '{"ok":false,"error":"not_ready","selected":"%s"}\n' "$sel"
-  return 0
- fi
- awk -v sel="$sel" '
- BEGIN {
-  split("baidu music bilibili wechat github youtube google openai claude telegram steam netflix twitter discord apple bybit", keys, " ")
- }
- /^ms_/ {
-  k = substr($0, 4); eq = index(k, "=")
-  if (eq > 1) { v = substr(k, eq + 1); k = substr(k, 1, eq - 1); if (v ~ /^(-1|[0-9]+)$/) ms[k] = v }
- }
- /^node_/ {
-  k = substr($0, 6); eq = index(k, "=")
-  if (eq > 1) { v = substr(k, eq + 1); k = substr(k, 1, eq - 1); gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); gsub(/[\r\n\t]/, "", v); nd[k] = v }
- }
- END {
-  printf "{\"ok\":true,\"selected\":\"%s\",\"sites\":{", sel
-  for (i = 1; i <= 16; i++) {
-   k = keys[i]
-   m = (k in ms) ? ms[k] : "-1"
-   n = (k in nd) ? nd[k] : ""
-   if (i > 1) printf ","
-   printf "\"%s\":{\"ms\":%s,\"node\":\"%s\"}", k, m, n
-  }
-  printf "}}\n"
- }' "$f"
+ local selected
+ selected=$(mx_uci athenawrt_update.main.oclash_sites)
+ MX_SELECTED="$selected" mx_site_probe status
 }
 
 mx_sites_set() {
@@ -391,41 +306,17 @@ mx_sites_set() {
 }
 
 mx_probe_one() {
- local target="$1" url="$MX_PROBE_URL" kvkey='' skey='' ms=-1 node='' B="http://127.0.0.1:$MX_CLASH_PORT"
- case "$target" in
-  baidu) url='http://www.baidu.com'; kvkey='c_baidu'; skey='ms_baidu'; node='DIRECT' ;;
-  music) url='http://music.163.com'; kvkey='c_music'; skey='ms_music'; node='DIRECT' ;;
-  bilibili) url='http://www.bilibili.com'; skey='ms_bilibili'; node='DIRECT' ;;
-  wechat) url='http://weixin.qq.com'; skey='ms_wechat'; node='DIRECT' ;;
-  github) kvkey='c_github'; skey='ms_github' ;;
-  youtube) kvkey='c_youtube'; skey='ms_youtube' ;;
-  google) skey='ms_google' ;;
-  openai) skey='ms_openai' ;;
-  claude) skey='ms_claude' ;;
-  telegram) skey='ms_telegram' ;;
-  steam) skey='ms_steam' ;;
-  netflix) skey='ms_netflix' ;;
-  twitter) skey='ms_twitter' ;;
-  discord) skey='ms_discord' ;;
-  apple) skey='ms_apple' ;;
-  bybit) skey='ms_bybit' ;;
-  node) kvkey='delay' ;;
-  *) printf '{"ok":false,"error":"invalid"}\n'; return 0 ;;
- esac
- if [ -n "$(mx_clash_pid)" ]; then
-  if [ "$target" = "node" ]; then
-   node=$(sed -n 's/^node=//p' "$MX_DIR/oclash.kv" 2>/dev/null | head -n 1)
-  elif [ -z "$node" ]; then
-   node=$(sed -n "s/^node_${target}=//p" "$MX_DIR/oclash_sites.kv" 2>/dev/null | head -n 1)
-   [ -n "$node" ] || node=$(sed -n 's/^node=//p' "$MX_DIR/oclash.kv" 2>/dev/null | head -n 1)
-  fi
-  if [ -n "$node" ]; then
-   MX_SECRET=$(mx_uci openclash.config.dashboard_password)
-   ms=$(mx_node_delay "$B" "$node" "$url")
-  fi
+ local target="$1" node ms=-1
+ if [ "$target" != node ]; then
+  mx_site_probe probe "$target"
+  return
  fi
- case "$ms" in -1|[0-9]*) ;; *) ms=-1 ;; esac
- [ -n "$kvkey" ] && { mx_kv_update_file "$MX_DIR/oclash.kv" "$kvkey" "$ms" || :; }
- [ -n "$skey" ] && { mx_kv_update_file "$MX_DIR/oclash_sites.kv" "$skey" "$ms" || :; }
- printf '{"ok":true,"target":"%s","ms":%s}\n' "$target" "$ms"
+ # The standalone default-node RTT widget is independent of service attribution.
+ node=$(sed -n 's/^node=//p' "$MX_DIR/oclash.kv" 2>/dev/null | head -n 1)
+ if [ -n "$node" ] && [ -n "$(mx_clash_pid)" ]; then
+  MX_SECRET=$(mx_uci openclash.config.dashboard_password)
+  ms=$(mx_node_delay "http://127.0.0.1:$MX_CLASH_PORT" "$node")
+ fi
+ mx_kv_update_file "$MX_DIR/oclash.kv" delay "$ms" || :
+ printf '{"ok":true,"target":"node","ms":%s}\n' "$ms"
 }

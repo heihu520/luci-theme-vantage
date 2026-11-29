@@ -577,7 +577,7 @@ function patch(parent, nodes) {
 	nodes.slice().forEach(function(n, i) {
 		var o = old[i];
 		if (nodeSig(o) !== nodeSig(n)) parent.replaceChild(n, o);
-		else if (o.nodeType === 1) patch(o, Array.prototype.slice.call(n.childNodes));
+		else if (o.nodeType === 1 && !o.hasAttribute('data-at-picker-controls')) patch(o, Array.prototype.slice.call(n.childNodes));
 	});
 }
 function setW(el, pct) { var w = Math.max(0, Math.min(100, +pct || 0)).toFixed(2) + '%'; if (el.style.width !== w) el.style.width = w; }
@@ -803,40 +803,31 @@ var atProbeOver = Object.create(null);
 var atSitesCache = { ts: 0, loading: false, data: null, synced: false };
 var atLastOcTile = null;
 function atRefreshSites() {
-	var now = Date.now();
+	var now = Date.now(), epoch = atPicker.epoch;
 	if (atSitesCache.loading || (now - atSitesCache.ts < 8000 && atSitesCache.data)) return;
 	atSitesCache.loading = true;
 	callAthenaSites().then(function(r) {
 		atSitesCache.loading = false;
-		var changed = false;
-		if (r && r.selected && typeof r.selected === 'string') {
+		/* A reply started before an edit/save cannot restore old selection. */
+		if (epoch === atPicker.epoch && !atPickerOpen && !atPicker.draft && !atPicker.saving && r && typeof r.selected === 'string') {
 			var parsed = r.selected.split(',').filter(Boolean);
 			if (parsed.length) {
-				var cur = atLoadSites().join(',');
-				if (cur !== parsed.join(',')) {
-					try { window.localStorage.setItem('athena_oclash_sites', JSON.stringify(parsed)); } catch (e) {}
-					changed = true;
-				}
+				try { window.localStorage.setItem('athena_oclash_sites', JSON.stringify(parsed)); } catch (e) {}
 				atSitesCache.synced = true;
-			}
-		} else if (r && r.ok && !atSitesCache.synced) {
-			atSitesCache.synced = true;
-			var localCur = atLoadSites();
-			if (localCur.join(',') !== AT_DEF_PROBES.join(',')) {
-				callAthenaSitesSet(localCur.join(',')).catch(function() {});
 			}
 		}
 		if (r && r.ok && r.sites) {
-			var hadData = !!atSitesCache.data;
 			atSitesCache.data = r.sites;
 			atSitesCache.ts = Date.now();
-			if (!hadData || changed) {
-				if (atLastOcTile && atLastOcTile.body && atLastOcTile.body.isConnected) {
-					patch(atLastOcTile.body, paintAthenaTile('oclash', atLastOcTile.d, atLastOcTile.t));
-				}
-			}
+			atRepaintOc();
 		}
 	}).catch(function() { atSitesCache.loading = false; });
+}
+function atRepaintOc() {
+	if (atLastOcTile && atLastOcTile.body && atLastOcTile.body.isConnected)
+		patch(atLastOcTile.body, paintAthenaTile('oclash', atLastOcTile.d, atLastOcTile.t));
+	var root = atLastOcTile && atLastOcTile.body && atLastOcTile.body.querySelector('[data-at-picker-controls]');
+	if (root) atPickerSync(root);
 }
 function atProbeFromMs(ms, dom) {
 	if (typeof ms !== 'number' || ms < 0) return { text: _('超时') };
@@ -863,6 +854,8 @@ var AT_ALL_PROBES = [
 ];
 var AT_DEF_PROBES = [ 'baidu', 'music', 'github', 'youtube', 'google', 'openai', 'telegram', 'steam' ];
 var atPickerOpen = false;
+/* Draft lives outside render closures. Polls preserve the controls island. */
+var atPicker = { draft: null, revision: 0, epoch: 0, saving: false, error: false };
 function atLoadSites() {
 	try {
 		var raw = window.localStorage.getItem('athena_oclash_sites');
@@ -873,12 +866,97 @@ function atLoadSites() {
 	} catch (e) {}
 	return AT_DEF_PROBES.slice();
 }
-function atSaveSites(arr) {
-	try { window.localStorage.setItem('athena_oclash_sites', JSON.stringify(arr)); } catch (e) {}
-	if (Array.isArray(arr) && arr.length) {
-		atSitesCache.synced = true;
-		callAthenaSitesSet(arr.join(',')).catch(function() {});
+function atPickerSync(root) {
+	var selected = atPicker.draft || atLoadSites();
+	root.querySelector('.vt-at-oc-hint').textContent = _('域名分流 / 建连耗时 · 已选 %d / %d').format(atLoadSites().length, AT_ALL_PROBES.length);
+	root.querySelector('.vt-at-picker').hidden = !atPickerOpen;
+	/* Author display:flex overrides the UA [hidden] rule. */
+	root.querySelector('.vt-at-picker').style.display = atPickerOpen ? '' : 'none';
+	var cfg = root.querySelector('.vt-at-cfg-btn');
+	cfg.classList.toggle('on', atPickerOpen);
+	cfg.setAttribute('aria-expanded', String(atPickerOpen));
+	Array.prototype.forEach.call(root.querySelectorAll('[data-site]'), function(ch) {
+		var on = selected.indexOf(ch.getAttribute('data-site')) >= 0;
+		ch.classList.toggle('on', on);
+		ch.setAttribute('aria-pressed', String(on));
+	});
+	var done = root.querySelector('[data-picker-action="done"]');
+	done.disabled = atPicker.saving;
+	done.textContent = atPicker.saving ? _('保存中…') : (atPicker.error ? _('重试保存') : _('完成'));
+	root.querySelector('[role="status"]').textContent = atPicker.error ? _('保存失败，选择已保留，请重试') : (atPicker.saving ? _('正在保存至路由器…') : '');
+}
+function atPickerAction(ev) {
+	var button = ev.currentTarget, root = button.closest('[data-at-picker-controls]');
+	var action = button.getAttribute('data-picker-action'), site = button.getAttribute('data-site');
+	if (action === 'open') {
+		atPickerOpen = !atPickerOpen;
+		if (atPickerOpen && !atPicker.draft) { atPicker.draft = atLoadSites().slice(); atPicker.epoch++; }
+	} else if (action === 'done') {
+		atSaveSites(root);
+		return;
+	} else {
+		if (!atPicker.draft) atPicker.draft = atLoadSites().slice();
+		if (action === 'all') atPicker.draft = AT_ALL_PROBES.map(function(p) { return p[3]; });
+		else if (action === 'default') atPicker.draft = AT_DEF_PROBES.slice();
+		else if (site) {
+			var i = atPicker.draft.indexOf(site);
+			if (i < 0) atPicker.draft.push(site);
+			else if (atPicker.draft.length > 1) atPicker.draft.splice(i, 1);
+		}
+		atPicker.revision++;
+		atPicker.epoch++;
+		atPicker.error = false;
 	}
+	atPickerSync(root);
+}
+function atSaveSites(root) {
+	if (atPicker.saving || !atPicker.draft) return;
+	var snapshot = atPicker.draft.slice(), revision = atPicker.revision;
+	atPicker.saving = true;
+	atPicker.error = false;
+	atPicker.epoch++;
+	atPickerSync(root);
+	/* Only Done writes. New edits remain a draft while this snapshot saves. */
+	return Promise.resolve().then(function() { return callAthenaSitesSet(snapshot.join(',')); }).then(function(r) {
+		if (!r || !r.ok) throw new Error('save failed');
+		try { window.localStorage.setItem('athena_oclash_sites', JSON.stringify(snapshot)); } catch (e) {}
+		atSitesCache.synced = true;
+		if (revision === atPicker.revision) { atPicker.draft = null; atPickerOpen = false; }
+		else atPickerOpen = true;
+		atPicker.saving = false;
+		atPicker.epoch++;
+		atPickerSync(root);
+		atRepaintOc();
+	}).catch(function() {
+		atPicker.saving = false;
+		atPicker.error = true;
+		atPickerOpen = true;
+		atPicker.epoch++;
+		atPickerSync(root);
+	});
+}
+function atPickerControls(count) {
+	function button(action, label) {
+		return E('button', { 'type': 'button', 'class': action === 'open' ? 'vt-at-cfg-btn' : 'vt-at-pact', 'data-picker-action': action, 'click': atPickerAction }, label);
+	}
+	var root = E('div', { 'data-at-picker-controls': '' }, [
+		E('div', { 'class': 'vt-at-oc-bar' }, [
+			E('span', { 'class': 'vt-at-oc-hint', 'title': _('通过 mihomo 代理端口访问目标域名，关联本次连接的命中规则与节点链；耗时为代理 CONNECT 建连，不验证 HTTPS 内容') }, [ _('域名分流 / 建连耗时 · 已选 %d / %d').format(count, AT_ALL_PROBES.length) ]),
+			button('open', [ atSvg('sliders'), _('自定义服务') ])
+		]),
+		E('div', { 'class': 'vt-at-picker' }, [
+			E('div', { 'class': 'vt-at-phead' }, [
+				E('span', {}, [ _('点击勾选要展示的服务，完成后同步保存至路由器') ]),
+				E('span', { 'class': 'vt-at-pacts' }, [ button('all', _('全选')), button('default', _('恢复默认')), button('done', _('完成')) ])
+			]),
+			E('div', { 'class': 'vt-at-pchips' }, AT_ALL_PROBES.map(function(p) {
+				return E('button', { 'type': 'button', 'class': 'vt-at-pchip', 'data-site': p[3], 'click': atPickerAction }, [ atSvg(p[1]), _(p[0]) ]);
+			})),
+			E('span', { 'role': 'status', 'aria-live': 'polite' })
+		])
+	]);
+	atPickerSync(root);
+	return root;
 }
 function atApplyProbeDom(target, dom, btn, barEl, qEl, res) {
 	var ok = res && res.ok && typeof res.ms === 'number';
@@ -910,10 +988,12 @@ function atRunProbe(target, dom, btn, barEl, qEl) {
 		btn.disabled = false;
 		btn.classList.remove('busy');
 		if (res && res.ok && typeof res.ms === 'number') {
-			atProbeOver[target] = { ms: res.ms, ts: Date.now() };
-			if (atSitesCache.data && atSitesCache.data[target]) atSitesCache.data[target].ms = res.ms;
+			atProbeOver[target] = { ms: res.ms, ts: Date.now(), result: res };
+			if (!atSitesCache.data) atSitesCache.data = {};
+			if (target !== 'node') atSitesCache.data[target] = res;
 		}
 		atApplyProbeDom(target, dom, btn, barEl, qEl, res);
+		if (target !== 'node' && atLastOcTile && atLastOcTile.body && atLastOcTile.body.isConnected) patch(atLastOcTile.body, paintAthenaTile('oclash', atLastOcTile.d, atLastOcTile.t));
 	}).catch(function() {
 		atProbeBusy[target] = false;
 		btn.disabled = false;
@@ -973,62 +1053,27 @@ function paintAthenaTile(id, d, t) {
 		selIds.forEach(function(k) { selSet[k] = true; });
 		var PROBES = AT_ALL_PROBES.filter(function(p) { return selSet[p[3]]; });
 		if (!PROBES.length) PROBES = AT_ALL_PROBES.filter(function(p) { return AT_DEF_PROBES.indexOf(p[3]) >= 0; });
-		function rerenderOc(el) {
-			var body = el && el.closest ? el.closest('.vt-tile-body') : null;
-			if (body) {
-				atLastOcTile = { body: body, d: d, t: t };
-				patch(body, paintAthenaTile(id, d, t));
-			}
-		}
-		var cfgBtn = E('button', { 'type': 'button', 'class': 'vt-at-cfg-btn' + (atPickerOpen ? ' on' : '') }, [ atSvg('sliders'), _('自定义服务') ]);
-		cfgBtn.addEventListener('click', function() { atPickerOpen = !atPickerOpen; rerenderOc(cfgBtn); });
-		var ocBar = E('div', { 'class': 'vt-at-oc-bar' }, [
-			E('span', { 'class': 'vt-at-oc-hint', 'title': _('延迟测量参考策略组的落地节点；服务节点按组名推测，不代表逐网站实际分流') }, [ _('节点延迟（策略组参考） · 已选 %d / %d').format(PROBES.length, AT_ALL_PROBES.length) ]),
-			cfgBtn
-		]);
-		var picker = '';
-		if (atPickerOpen) {
-			var allBtn = E('button', { 'type': 'button', 'class': 'vt-at-pact' }, [ _('全选') ]);
-			allBtn.addEventListener('click', function() { atSaveSites(AT_ALL_PROBES.map(function(x) { return x[3]; })); rerenderOc(allBtn); });
-			var defBtn = E('button', { 'type': 'button', 'class': 'vt-at-pact' }, [ _('恢复默认') ]);
-			defBtn.addEventListener('click', function() { atSaveSites(AT_DEF_PROBES.slice()); rerenderOc(defBtn); });
-			var doneBtn = E('button', { 'type': 'button', 'class': 'vt-at-pact' }, [ _('完成') ]);
-			doneBtn.addEventListener('click', function() { atPickerOpen = false; rerenderOc(doneBtn); });
-			picker = E('div', { 'class': 'vt-at-picker' }, [
-				E('div', { 'class': 'vt-at-phead' }, [
-					E('span', {}, [ _('点击勾选要展示的服务（同步保存至路由器，跨设备/升级保留）') ]),
-					E('span', { 'class': 'vt-at-pacts' }, [ allBtn, defBtn, doneBtn ])
-				]),
-				E('div', { 'class': 'vt-at-pchips' }, AT_ALL_PROBES.map(function(p) {
-					var on = !!selSet[p[3]];
-					var ch = E('button', { 'type': 'button', 'class': 'vt-at-pchip' + (on ? ' on' : '') }, [ atSvg(p[1]), _(p[0]) ]);
-					ch.addEventListener('click', function() {
-						var cur = atLoadSites(), i = cur.indexOf(p[3]);
-						if (i >= 0) { if (cur.length > 1) cur.splice(i, 1); } else cur.push(p[3]);
-						atSaveSites(cur);
-						rerenderOc(ch);
-					});
-					return ch;
-				}))
-			]);
-		}
+		var controls = atPickerControls(PROBES.length);
 		var probes = E('div', { 'class': 'vt-at-probes' }, PROBES.map(function(p) {
 			var target = p[3], dom = p[2], s = sites[target] || null;
 			var ov = atProbeOver[target] && (Date.now() - atProbeOver[target].ts < 35000) ? atProbeOver[target] : null;
-			var baseIt = m[p[0] === '网易云' ? '网易云音乐' : p[0]];
-			var it = ov ? atProbeFromMs(ov.ms, dom) : (s && typeof s.ms === 'number' && (s.ms >= 0 || !baseIt || baseIt.value == null) ? atProbeFromMs(s.ms, dom) : baseIt);
+			var result = ov && ov.result ? ov.result : s;
+			var routeNode = result && result.node ? result.node : _('未捕获分流');
+			var chain = result && Array.isArray(result.chains) ? result.chains.join(' ← ') : '';
+			var routeTitle = chain + (result && result.rule ? ' · ' + result.rule + ': ' + (result.rulePayload || '') : '');
+			var it = result && typeof result.ms === 'number' ? atProbeFromMs(result.ms, dom) : {text: _('待探测'), level: 'off'};
+			if (result && result.status === 'proxy_auth_required') it = {text: _('代理需要认证'), level: 'off'};
+			else if (result && result.status === 'challenge_or_denied') it = {text: 'HTTP ' + result.http_status, level: 'off'};
+			else if (result && result.status === 'ambiguous') it = {text: _('分流不确定'), level: 'off'};
+			else if (result && result.status === 'uncaptured') it = {text: _('未捕获分流'), level: 'off'};
 			var q = atProbeQuality(it, dom);
-			var unknownRouteNode = !dom && (!s || !s.node);
-			var routeNode = (s && s.node) ? s.node : (dom ? _('直连') : _('无法识别节点'));
-			var routeTitle = dom ? _('DIRECT 探测目标') : _('参考策略节点（按组名推测）: %s').format(routeNode);
-			if (unknownRouteNode) { it = { text: _('无法识别节点'), level: 'off' }; q = atProbeQuality(it, dom); }
 			var meter = atMeter(q.w, q.lvl);
 			var msBtn = E('button', {
 				'type': 'button',
 				'class': 'vt-at-ms vt-at-ms-btn ' + q.lvl + ' vt-tn' + (atProbeBusy[target] ? ' busy' : ''),
-				'title': _('点击实时测速')
+				'title': _('通过 mihomo 代理端口建立目标 TCP 隧道并捕获分流；不验证 HTTPS 内容')
 			}, [ atProbeBusy[target] ? _('测速中…') : q.txt ]);
-			if (unknownRouteNode || atProbeBusy[target]) msBtn.disabled = true; else msBtn.addEventListener('click', function() { atRunProbe(target, dom, msBtn, meter, null); });
+			if (atProbeBusy[target] || (result && result.status === 'challenge_or_denied')) msBtn.disabled = true; else msBtn.addEventListener('click', function() { atRunProbe(target, dom, msBtn, meter, null); });
 			return E('div', { 'class': 'vt-at-probe' }, [
 				E('div', { 'class': 'vt-at-probe-top' }, [
 					E('div', { 'class': 'vt-at-brand' }, [
@@ -1038,13 +1083,13 @@ function paintAthenaTile(id, d, t) {
 					msBtn
 				]),
 				E('div', { 'class': 'vt-at-route', 'title': routeTitle }, [
-					E('span', { 'class': 'vt-at-rdir' + (dom ? ' dir' : '') }, [ dom ? 'DIRECT' : '↳' ]),
+					E('span', { 'class': 'vt-at-rdir' + (dom ? ' dir' : '') }, [ '↳' ]),
 					E('span', { 'class': 'vt-at-rname' }, [ routeNode ])
 				]),
 				E('div', { 'class': 'vt-at-pbar' }, [ meter ])
 			]);
 		}));
-		return [ top, ocBar, picker, probes ];
+		return [ top, controls, probes ];
 	}
 	if (id === 'agh') {
 		var q = m['下游查询'], blk = m['已拦截'], rate = m['拦截率'], hit = m['缓存命中'], ms = m['平均耗时'], dev = m['下游设备'], loc = m['本机自身查询'], topd = m['最常拦截'];
