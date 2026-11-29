@@ -1,0 +1,34 @@
+name: Check Vantage upstream
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: read
+  issues: write
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record upstream releases for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          def api(path, data=None):
+              r=urllib.request.Request('https://api.github.com/'+path, data=json.dumps(data).encode() if data else None,
+                  headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'User-Agent':'Athena-Vantage','Accept':'application/vnd.github+json'})
+              with urllib.request.urlopen(r,timeout=30) as f:return json.load(f)
+          releases=api('repos/anothaDev/luci-theme-vantage/releases?per_page=10')
+          repo=os.environ['REPO']
+          issues=api('repos/'+repo+'/issues?state=open&per_page=100')
+          stable=next((r for r in releases if not r['prerelease'] and not r['draft']),None)
+          testing=next((r for r in releases if r['prerelease'] and not r['draft']),None)
+          for channel,r in [('stable',stable),('testing',testing)]:
+              if not r:continue
+              title='Review upstream '+channel+': '+r['tag_name']
+              if any(i['title']==title for i in issues):continue
+              api('repos/'+repo+'/issues',{'title':title,'body':r['html_url']+'\n\nReview and rebase Athena customizations; run regression and signed-package tests before publishing. This check does not build, sign or install upstream code.'})
+          PY
