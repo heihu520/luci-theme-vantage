@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Real-domain TCP CONNECT through Mihomo; attribution only from this socket's connection.
+"""Exact CONNECT route attribution plus a separate, verified HTTPS HEAD measurement.
 No policy changes, arbitrary URLs, DNS overrides, redirects, or proxy credentials on argv.
 """
 import base64
@@ -93,10 +93,79 @@ def connect_loopback(address, timeout=TIMEOUT):
         raise
 
 
+def https_head(target, proxy_port):
+    """Separate request: total verified HTTPS HEAD duration, never CONNECT-ack RTT.
+
+    Only fixed hostnames, no redirects/body/retries. Headers stay in memory solely
+    to recognize denial/challenge responses; they are never returned or cached.
+    """
+    result = {'ms': -1, 'http_status': None, 'https_verified': False,
+              'request_status': 'error', 'auto_probe_blocked': False}
+    auth = os.environ.get('MX_PROXY_AUTH', '')
+    if auth and (':' not in auth or any(ord(c) < 32 or ord(c) == 127 for c in auth)):
+        result['request_status'] = 'proxy_auth_invalid'
+        return result
+    escaped = auth.replace('\\', '\\\\').replace('"', '\\"')
+    config = 'proxy-user = "%s"\n' % escaped if auth else ''
+    command = ['curl', '--disable', '--silent', '--noproxy', '',
+               '--proxy', 'http://127.0.0.1:%d' % proxy_port,
+               '--config', '-', '--proto', '=https', '--max-redirs', '0',
+               '--max-time', '6', '--connect-timeout', '4',
+               '--suppress-connect-headers', '-I', '-o', '/dev/null', '-D', '-',
+               '--write-out', '\nATHENA_TIMING %{time_starttransfer} %{time_appconnect} %{time_total} %{http_code} %{http_connect}\n',
+               'https://%s/' % TARGETS[target]]
+    # Do not pass controller/proxy secrets in the child environment either.
+    environment = dict(os.environ)
+    environment.pop('MX_SECRET', None)
+    environment.pop('MX_PROXY_AUTH', None)
+    try:
+        response = subprocess.run(command, input=config.encode(), stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=6, env=environment)
+        if response.returncode and response.stdout.rstrip().endswith(b' 407'):
+            result.update(request_status='proxy_auth_required', request_proxy_status=407)
+            return result
+        if response.returncode:
+            result['request_status'] = ('timeout' if response.returncode == 28 else
+                                        'tls_error' if response.returncode in (35, 51, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91) else 'error')
+            return result
+        if len(response.stdout) > 65536:
+            return result
+        headers, marker, timing = response.stdout.rpartition(b'\nATHENA_TIMING ')
+        if not marker:
+            return result
+        start, appconnect, total, code, proxy_code = timing.split()
+        start, appconnect, total, code = float(start), float(appconnect), float(total), int(code)
+        if int(proxy_code) != 200:
+            result.update(request_status='proxy_auth_required' if int(proxy_code) == 407 else 'error',
+                          request_proxy_status=int(proxy_code))
+            return result
+        # --suppress-connect-headers and positive TLS handshake timing exclude a
+        # local CONNECT acknowledgement from masquerading as the final response.
+        statuses = [int(line.split()[1]) for line in headers.splitlines() if line.startswith(b'HTTP/')]
+        if not statuses or statuses[-1] != code or not 100 <= code <= 599 or not (0 < appconnect <= total <= 6) or not (0 <= start <= total):
+            return result
+        result.update(http_status=code, https_verified=True)
+        lower = headers.lower()
+        challenge = any(token in lower for token in
+                        (b'cf-mitigated: challenge', b'captcha', b'x-vercel-mitigated: challenge',
+                         b'challenge-platform', b'cf-chl-', b'proof-of-work', b'altcha', b'turnstile'))
+        if challenge or code in (403, 429):
+            result.update(request_status='challenge' if challenge else 'http_denied', auto_probe_blocked=True)
+        elif code >= 400:
+            result['request_status'] = 'http_error'
+        else:
+            result.update(request_status='ok', ms=round(total * 1000))
+    except subprocess.TimeoutExpired:
+        result['request_status'] = 'timeout'
+    except (OSError, ValueError, TypeError, IndexError, subprocess.SubprocessError):
+        pass
+    return result
+
+
 def probe(target, proxy_port, api_port, secret, fetch=controller, connect=connect_loopback):
     host = TARGETS[target]
     result = {'ts': int(time.time()), 'ms': -1, 'node': '', 'group': '', 'chains': [],
-              'rule': '', 'rulePayload': '', 'status': 'proxy_error', 'measurement': 'tcp_connect_via_proxy', 'http_status': None, 'proxy_status': None, 'https_verified': False}
+              'rule': '', 'rulePayload': '', 'status': 'proxy_error', 'measurement': 'https_head_total', 'request_separate': True, 'request_status': 'not_attempted', 'route_status': 'proxy_error', 'http_status': None, 'proxy_status': None, 'https_verified': False}
     sock = None
     phase = 'proxy_error'
     try:
@@ -117,7 +186,6 @@ def probe(target, proxy_port, api_port, secret, fetch=controller, connect=connec
             auth_header = 'Proxy-Authorization: Basic %s\r\n' % token
         sock.sendall(('CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n%s\r\n' % (host, host, auth_header)).encode('ascii'))
         result['proxy_status'] = read_header(sock)
-        result['ms'] = max(1, round((time.monotonic() - timer) * 1000))
         if result['proxy_status'] != 200:
             result['ms'] = -1
             if result['proxy_status'] == 407:
@@ -161,6 +229,9 @@ def probe(target, proxy_port, api_port, secret, fetch=controller, connect=connec
         result['elapsed_ms'] = max(0, round((time.monotonic() - timer) * 1000))
         if sock is not None:
             sock.close()
+    result['route_status'] = result['status']
+    if result['proxy_status'] == 200:
+        result.update(https_head(target, proxy_port))
     return result
 
 
@@ -168,6 +239,9 @@ def load_cache(directory):
     try:
         data = json.loads((directory / 'site-probes.json').read_text())
         if data.get('v') == 1 and isinstance(data.get('sites'), dict):
+            for value in data['sites'].values():
+                if isinstance(value, dict) and value.get('measurement') != 'https_head_total':
+                    value.update(ms=-1, https_verified=False, request_status='not_attempted')
             return data
     except (OSError, ValueError, AttributeError):
         pass
@@ -227,9 +301,13 @@ def main(argv):
         except BlockingIOError:
             return {'ok': False, 'error': 'busy'}
         cache = load_cache(directory)
+        if command == 'probe' and cache['sites'].get(ids[0], {}).get('auto_probe_blocked'):
+            return dict(cache['sites'][ids[0]], ok=True, target=ids[0])
         if command == 'selected':
-            ids = [i for i in ids if time.time() - cache['sites'].get(i, {}).get('ts', 0) >= 300
-                   and cache['sites'].get(i, {}).get('status') != 'proxy_auth_required']
+            ids = [i for i in ids if (cache['sites'].get(i, {}).get('measurement') != 'https_head_total'
+                      or time.time() - cache['sites'].get(i, {}).get('ts', 0) >= 300)
+                   and cache['sites'].get(i, {}).get('status') != 'proxy_auth_required'
+                   and not cache['sites'].get(i, {}).get('auto_probe_blocked')]
             if not ids:
                 return {'ok': True, 'updated': []}
         try:
@@ -247,7 +325,7 @@ def main(argv):
             for i in ids:
                 cache['sites'][i] = {'ts': int(time.time()), 'ms': -1, 'node': '', 'group': '', 'chains': [],
                                       'rule': '', 'rulePayload': '', 'status': 'controller_error', 'http_status': None,
-                                      'measurement': 'tcp_connect_via_proxy', 'proxy_status': None, 'https_verified': False}
+                                      'measurement': 'https_head_total', 'request_separate': True, 'request_status': 'not_attempted', 'route_status': 'controller_error', 'proxy_status': None, 'https_verified': False}
         save_cache(directory, cache)
         if command == 'probe':
             return dict(cache['sites'][ids[0]], ok=True, target=ids[0])
