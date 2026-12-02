@@ -48,7 +48,7 @@ var UPNP = { upnp: true };
    their own: a layout that does not mention one gets it where the
    default has it, one column wide at the end of the right-hand column */
 var EXTRA = /^x[a-z]{1,7}$/;
-var EXTRA_MAX = 3;
+var EXTRA_MAX = 6;
 var EXTRA_AT = { wide: 3, mid: 1, narrow: 0 };
 
 var COLS = { wide: 4, mid: 2, narrow: 1 };
