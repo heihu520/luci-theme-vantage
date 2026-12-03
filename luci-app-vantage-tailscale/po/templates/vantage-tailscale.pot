@@ -81,3 +81,9 @@ msgstr ""
 #: luci-app-vantage-tailscale/root/usr/share/ucode/vantage/tailnet.uc:89
 msgid "tailscaled sent more than this tile reads"
 msgstr ""
+
+msgid "This router"
+msgstr ""
+
+msgid "Self"
+msgstr ""

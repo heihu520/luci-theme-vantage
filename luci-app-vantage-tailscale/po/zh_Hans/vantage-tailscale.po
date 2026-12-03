@@ -99,3 +99,9 @@ msgstr "tailscaled 发送的回复无法读取"
 #: luci-app-vantage-tailscale/root/usr/share/ucode/vantage/tailnet.uc:89
 msgid "tailscaled sent more than this tile reads"
 msgstr "tailscaled 发送的内容超出此卡片的读取上限"
+
+msgid "This router"
+msgstr "本机节点"
+
+msgid "Self"
+msgstr "本机"

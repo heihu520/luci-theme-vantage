@@ -2161,3 +2161,26 @@ html[data-darkmode="true"] .vt-app .vt-athena-tile {
 .vt-app.vt-low .vt-flow-on { opacity: .8; }
 .vt-app.vt-low .vt-flow-3.vt-flow-on { stroke-width: 3; }
 .vt-app.vt-low .vt-flows { display: none; }
+
+/* Tailscale: read-only node summary and online device cards. */
+.vt-app .vt-at-ts-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.vt-app .vt-at-ts-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vt-app .vt-at-ts-kpis.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.vt-app .vt-at-ts-sub { font-size: 11px; color: var(--vt-text-3); overflow-wrap: anywhere; }
+.vt-app .vt-at-ts-routes { display: flex; flex-wrap: wrap; gap: 4px; }
+.vt-app .vt-at-ts-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 8px; font-size: 12px; color: var(--vt-text-2); }
+.vt-app .vt-at-ts-peers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.vt-app .vt-at-ts-peer { min-width: 0; padding: 10px 12px; border: 1px solid var(--vt-line); border-radius: var(--vt-r-lg, 8px); background: var(--vt-surface-2); }
+.vt-app .vt-at-ts-self { border-color: var(--vt-accent-line); background: var(--vt-accent-soft); }
+.vt-app .vt-at-ts-peer-head { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; }
+.vt-app .vt-at-ts-peer-head b { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vt-text); font-size: 12px; }
+.vt-app .vt-at-ts-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--vt-ok-text); flex: none; }
+@media (max-width: 960px) {
+ .vt-app .vt-at-ts-peers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ .vt-app .vt-at-ts-kpis.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+ .vt-app .vt-at-ts-peers { grid-template-columns: minmax(0, 1fr); }
+ .vt-app .vt-at-ts-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ .vt-app .vt-at-ts-top .vt-at-node { flex-wrap: wrap; }
+}

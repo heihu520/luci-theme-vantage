@@ -834,6 +834,7 @@ function tileList(x) {
 /* AthenaWrt custom renderer for its three provider tiles (agh, dnslink, oclash).
    All other provider tiles keep Vantage's default text renderer unchanged. */
 var ATHENA_SVG = {
+	tailscale: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>',
 	baidu: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="8.6" cy="6.6" rx="1.9" ry="2.5" transform="rotate(-14 8.6 6.6)"/><ellipse cx="15.4" cy="6.6" rx="1.9" ry="2.5" transform="rotate(14 15.4 6.6)"/><ellipse cx="4.7" cy="11.2" rx="1.8" ry="2.3" transform="rotate(-28 4.7 11.2)"/><ellipse cx="19.3" cy="11.2" rx="1.8" ry="2.3" transform="rotate(28 19.3 11.2)"/><path d="M12 10.6c-2.85 0-5.45 2.4-5.45 5.05 0 2.05 1.48 3.35 3.4 3.35.98 0 1.48-.32 2.05-.32s1.07.32 2.05.32c1.92 0 3.4-1.3 3.4-3.35 0-2.65-2.6-5.05-5.45-5.05z"/></svg>',
 	netease: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2" fill="currentColor" fill-opacity=".11"/><path d="M14.8 7.6v6.9a2.55 2.55 0 1 1-1.9-2.46V8.4l-4.2 1v5.8a2.3 2.3 0 1 1-1.7-2.2"/><path d="M8.7 10.6l6.1-1.4"/></svg>',
 	github: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>',
@@ -1180,6 +1181,56 @@ function paintAthenaTile(id, d, t) {
 			]);
 		}));
 		return [ top, controls, probes ];
+	}
+	if (id === 'tailnet') {
+		var peers = m['Peers online'], warnings = m['Warnings'], relay = m['DERP region'];
+		var routes = m['Subnet routes'], exit = m['Exit node'], devices = m['Devices online'];
+		var rows = devices && Array.isArray(devices.rows) ? devices.rows : [];
+		var hasSelf = !!(rows.length && devices && devices.total != null && peers && peers.value != null && devices.total === peers.value + 1);
+		var self = hasSelf ? rows[0] : [];
+		function cell(label, value, level, more) {
+			return E('div', { 'class': 'vt-at-cell' }, [
+				E('div', { 'class': 'vt-at-ctop' }, [ _(label) ]),
+				E('div', { 'class': 'vt-at-val vt-tn ' + (level || '') }, [ value ]), more || ''
+			]);
+		}
+		var total = peers && peers.max != null ? peers.max : null;
+		var online = peers && peers.value != null ? peers.value : 0;
+		var count = E('span', {}, [ String(online), total != null ? E('small', { 'class': 'vt-at-ts-sub' }, [ ' / ' + total ]) : '' ]);
+		var routeChips = routes && routes.text ? routes.text.split(',').map(function(route) {
+			return E('span', { 'class': 'vt-at-chip', 'title': route.trim() }, [ route.trim() ]);
+		}) : [ '0' ];
+		var cells = [
+			cell('Peers online', count, 'ok', total > 0 ? atMeter(online / total * 100, 'ok') : ''),
+			cell('Subnet routes', E('span', { 'class': 'vt-at-ts-routes' }, routeChips)),
+			cell('Warnings', warnings ? tileValue(warnings, null) : '0', warnings && warnings.value > 0 ? 'warn' : 'ok')
+		];
+		if (exit) cells.push(cell('Exit node', tileValue(exit, null), atLvl(exit.level)));
+		var top = E('div', { 'class': 'vt-at-ts-top' }, [
+			E('div', { 'class': 'vt-at-node' }, [
+				E('div', { 'class': 'vt-at-node-l' }, [
+					E('span', { 'class': 'vt-at-ico-box' }, [ atSvg('tailscale') ]),
+					E('div', { 'class': 'vt-at-node-meta' }, [ E('span', {}, [ _('This router') ]),
+						E('b', { title: self[0] || 'Tailscale' }, [ self[0] || 'Tailscale' ]),
+						E('span', { 'class': 'vt-at-ts-sub vt-tn' }, [ self.slice(1).join(' · ') ]) ])
+				]), E('span', { 'class': 'vt-at-chip' }, [ 'DERP · ' + (relay && relay.text || fmt.DASH) ])
+			]),
+			E('div', { 'class': 'vt-at-ts-kpis' + (exit ? ' cols-4' : '') }, cells)
+		]);
+		var body = [ top, d.note ? E('p', { 'class': 'vt-hint vt-ext-note' }, [ _(d.note) ]) : '' ];
+		if (rows.length) {
+			var shown = devices.total != null ? devices.total : rows.length;
+			body.push(E('div', { 'class': 'vt-at-ts-bar' }, [ E('span', {}, [ _('Devices online') ]),
+				E('span', { 'class': 'vt-tn' }, [ String(shown), shown > rows.length ? ' (+' + (shown - rows.length) + ')' : '' ]) ]));
+			body.push(E('div', { 'class': 'vt-at-ts-peers' }, rows.map(function(row, i) {
+				return E('div', { 'class': 'vt-at-ts-peer' + (hasSelf && i === 0 ? ' vt-at-ts-self' : '') }, [
+					E('div', { 'class': 'vt-at-ts-peer-head' }, [ E('i', { 'class': 'vt-at-ts-dot', 'aria-hidden': 'true' }),
+						E('b', { title: row[0] || '' }, [ row[0] || fmt.DASH ]), hasSelf && i === 0 ? E('span', { 'class': 'vt-at-tag cn' }, [ _('Self') ]) : '' ]),
+					E('span', { 'class': 'vt-at-ts-sub vt-tn' }, [ row.slice(1).join(' · ') ])
+				]);
+			})));
+		}
+		return body;
 	}
 	if (id === 'agh') {
 		var q = m['下游查询'], blk = m['已拦截'], rate = m['拦截率'], hit = m['缓存命中'], ms = m['平均耗时'], dev = m['下游设备'], loc = m['本机自身查询'], topd = m['最常拦截'];
@@ -6391,7 +6442,7 @@ return view.extend({
 			patch(e.body, [ E('p', { 'class': 'vt-empty-inline' }, [ t.state === 'wait' ? _('Waiting for its first report') : t.state === 'bad' ? _('Sent a report that could not be read') : _('Did not answer in time') ]) ]);
 			return;
 		}
-		if (id === 'agh' || id === 'dnslink' || id === 'oclash') {
+		if (id === 'agh' || id === 'dnslink' || id === 'oclash' || id === 'tailnet') {
 			e.tile.classList.add('vt-athena-tile', 'vt-athena-' + id);
 			if (id === 'oclash') atLastOcTile = { body: e.body, d: d, t: t };
 			if (d.items.length) { var custom = paintAthenaTile(id, d, t); if (custom) { patch(e.body, custom); return; } }
