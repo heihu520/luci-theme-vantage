@@ -1103,7 +1103,7 @@ function paintAthenaTile(id, d, t) {
 		var ovNode = nodeKnown && atProbeOver.node && (Date.now() - atProbeOver.node.ts < 12000) ? atProbeOver.node : null;
 		var dMs = ovNode ? ovNode.ms : (delay && delay.value != null ? delay.value : null);
 		var dLvl = !nodeKnown ? 'off' : (ovNode ? (dMs < 0 ? 'err' : (dMs > 500 ? 'err' : (dMs > 250 ? 'warn' : 'ok'))) : (delay ? atLvl(delay.level) : 'off'));
-		var dTxt = !nodeKnown ? _('无法识别节点') : (atProbeBusy.node ? _('测速中…') : (ovNode ? (dMs < 0 ? _('超时') : dMs + ' ms') : (delay ? tileValue(delay, null) : fmt.DASH)));
+		var dTxt = !nodeKnown ? _('无法识别节点') : (atProbeBusy.node ? _('测速中…') : (ovNode ? (dMs < 0 ? _('超时') : dMs + ' ms') : (delay ? (delay.text === '超时' ? _('超时') : tileValue(delay, null)) : fmt.DASH)));
 		var nodeBtn = E('button', {
 			'type': 'button',
 			'class': 'vt-at-pill vt-at-pill-btn ' + dLvl + (atProbeBusy.node ? ' busy' : ''),
@@ -1127,14 +1127,14 @@ function paintAthenaTile(id, d, t) {
 					E('span', { 'class': 'vt-at-ip-ico cn' }, [ atSvg('pin') ]),
 					E('div', { 'class': 'vt-at-ip-body' }, [
 						E('div', { 'class': 'vt-at-ip-h' }, [ E('span', {}, [ _('国内 IP') ]), E('span', { 'class': 'vt-at-tag cn' }, [ 'DIRECT' ]) ]),
-						E('div', { 'class': 'vt-at-ip-v vt-tn' }, [ ipCn ? tileValue(ipCn, null) : fmt.DASH ])
+						E('div', { 'class': 'vt-at-ip-v vt-tn' }, [ ipCn ? (ipCn.text === '获取中' ? _('获取中') : tileValue(ipCn, null)) : fmt.DASH ])
 					])
 				]),
 				E('div', { 'class': 'vt-at-ip' }, [
 					E('span', { 'class': 'vt-at-ip-ico fw' }, [ atSvg('globe') ]),
 					E('div', { 'class': 'vt-at-ip-body' }, [
 						E('div', { 'class': 'vt-at-ip-h' }, [ E('span', {}, [ _('国外 IP') ]), E('span', { 'class': 'vt-at-tag fw' }, [ 'PROXY' ]) ]),
-						E('div', { 'class': 'vt-at-ip-v vt-tn' }, [ ipFw ? tileValue(ipFw, null) : fmt.DASH ])
+						E('div', { 'class': 'vt-at-ip-v vt-tn' }, [ ipFw ? (ipFw.text === '获取中' ? _('获取中') : tileValue(ipFw, null)) : fmt.DASH ])
 					])
 				])
 			])
@@ -1209,7 +1209,7 @@ function paintAthenaTile(id, d, t) {
 		var right = E('div', { 'class': 'vt-at-agh-side' }, [
 			E('div', { 'class': 'vt-at-kv' }, [ E('span', { 'class': 'vt-at-kvl' }, [ atSvg('device'), _('下游活跃设备') ]), E('b', { 'class': 'vt-tn' }, [ dev ? tileValue(dev, null) : '0' ]) ]),
 			E('div', { 'class': 'vt-at-kv' }, [ E('span', { 'class': 'vt-at-kvl' }, [ atSvg('router'), _('本机自身查询') ]), E('b', { 'class': 'vt-tn off' }, [ loc ? tileValue(loc, null) : '0' ]) ]),
-			E('div', { 'class': 'vt-at-kv' }, [ E('span', { 'class': 'vt-at-kvl' }, [ atSvg('alert'), _('最常拦截域名') ]), E('span', { 'class': 'vt-at-chip', 'title': topd ? tileValue(topd, null) : '' }, [ topd ? tileValue(topd, null) : _('无') ]) ])
+			E('div', { 'class': 'vt-at-kv' }, [ E('span', { 'class': 'vt-at-kvl' }, [ atSvg('alert'), _('最常拦截域名') ]), E('span', { 'class': 'vt-at-chip', 'title': topd ? (topd.text === '无' ? _('无') : tileValue(topd, null)) : '' }, [ topd ? (topd.text === '无' ? _('无') : tileValue(topd, null)) : _('无') ]) ])
 		]);
 		return [
 			d.note ? E('p', { 'class': 'vt-hint vt-ext-note' }, [ _(d.note) ]) : '',
@@ -1224,7 +1224,7 @@ function paintAthenaTile(id, d, t) {
 			topoNodes.push(E('span', { 'class': 'vt-at-tarr' }, [ '→' ]));
 			var ico = /AdGuard/i.test(seg) ? 'shield' : (/OpenClash/i.test(seg) ? 'plane' : (/Dnsmasq/i.test(seg) ? 'dnsmasq' : 'globe'));
 			var act = /AdGuard|OpenClash|Dnsmasq/i.test(seg);
-			topoNodes.push(E('span', { 'class': 'vt-at-tnode' + (deg ? ' err' : (act ? ' ok' : '')) }, [ atSvg(ico), seg ]));
+			topoNodes.push(E('span', { 'class': 'vt-at-tnode' + (deg ? ' err' : (act ? ' ok' : '')) }, [ atSvg(ico), seg === '未知' ? _('未知') : seg ]));
 		});
 		if (deg) topoNodes.push(E('span', { 'class': 'vt-at-pill err' }, [ E('i', {}), _('容灾已接管') ]));
 		var fo = m['DNS 容灾'], p53 = m['DNS 入口 53'], poc = m['OpenClash DNS'], dq = m['Dnsmasq 查询'], dh = m['缓存命中'], du = m['未应答'];
@@ -1233,7 +1233,7 @@ function paintAthenaTile(id, d, t) {
 			var lv = it ? atLvl(it.level) : 'off';
 			return E('div', { 'class': 'vt-at-cell' }, [
 				E('div', { 'class': 'vt-at-ctop' }, [ atSvg(ico), _(lbl) ]),
-				E('span', { 'class': 'vt-at-pill ' + lv }, [ E('i', {}), it ? tileValue(it, null) : fmt.DASH ])
+				E('span', { 'class': 'vt-at-pill ' + lv }, [ E('i', {}), it ? (it.text != null ? _(it.text) : tileValue(it, null)) : fmt.DASH ])
 			]);
 		}
 		var cells = [

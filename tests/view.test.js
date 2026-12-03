@@ -3199,7 +3199,8 @@ test('paired access points: the collector\'s call is a request of its own, and a
 	const alone = [ ...src.matchAll(/rpc\.declare\(\{ object: '([^']+)', method: '([^']+)'[^\n]*\bnobatch: true[^\n]*\}\)/g) ].map(m => m[1] + ' ' + m[2]);
 	/* and the switch chip's counters (#156), which start ethtool on the router; and LuCI's UPnP status (#185), whose
 	   plugin runs nft inside rpcd */
-	assert.deepEqual(alone, [ 'vantage.collector report', 'luci.vantage.traffic hosts', 'luci.vantage.ports counters', 'luci.upnp get_status' ]);
+	/* Athena probes and selector reads/writes are independent requests too: do not batch them with a poll. */
+	assert.deepEqual(alone, [ 'vantage.collector report', 'luci.vantage.traffic hosts', 'luci.vantage.ports counters', 'luci.upnp get_status', 'luci.athenawrt probe_latency', 'luci.athenawrt oclash_probes', 'luci.athenawrt oclash_sites_set' ]);
 
 	/* it does not answer: the device's own calls are made and answered as always */
 	const first = c.poll();
