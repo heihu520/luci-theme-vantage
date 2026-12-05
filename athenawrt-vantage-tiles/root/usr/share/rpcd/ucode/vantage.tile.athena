@@ -48,6 +48,16 @@ function num(v) {
 	return (x == x) ? x : 0;
 }
 
+// Additive machine-readable values: invalid/missing counters stay null, never zero.
+function raw_count(v) {
+	if (type(v) == 'int')
+		return v >= 0 ? v : null;
+	if (type(v) != 'string' || !match(v, /^[0-9]+$/))
+		return null;
+	let n = v * 1;
+	return n >= 0 && n <= 9007199254740991 ? n : null;
+}
+
 function pct(a, b) {
 	return b > 0 ? int(a * 1000 / b) / 10.0 : 0;
 }
@@ -131,6 +141,8 @@ function agh() {
 	return {
 		v: 1, title: 'AdGuard Home', icon: 'lock', state: 'ok', every: EVERY, page: page,
 		note: '最近 1000 条记录，日志写盘后更新',
+		metrics_raw: { n: raw_count(k.n), blocked: raw_count(k.blocked), hit: raw_count(k.hit) },
+		stats_scope: 'agh_querylog_last_1000_downstream', timestamp: raw_count(k.ts),
 		items: [
 			{ label: '下游查询', value: n },
 			{ label: '已拦截', value: blocked },
@@ -167,6 +179,9 @@ function dnslink() {
 	}
 	// dnsmasq's own counters (its metrics over ubus, answered from memory)
 	let m = bus ? bus.call('dnsmasq', 'metrics') : null;
+	let metrics_raw = {};
+	for (let key in ['dns_local_answered', 'dns_queries_forwarded', 'dns_auth_answered', 'dns_stale_answered', 'dns_unanswered'])
+		metrics_raw[key] = type(m) == 'object' ? raw_count(m[key]) : null;
 	if (type(m) == 'object') {
 		let c = (x) => (type(m[x]) == 'int' && m[x] >= 0) ? m[x] : 0;
 		let cached = c('dns_local_answered'), forwarded = c('dns_queries_forwarded');
@@ -178,7 +193,8 @@ function dnslink() {
 	}
 
 	let state = degraded ? 'err' : ((k && (!p53 || (applied && !p7874))) ? 'warn' : 'ok');
-	let answer = { v: 1, title: 'DNS 链路', icon: 'globe', state: state, every: EVERY, page: page, items: items, note: chain };
+	let answer = { v: 1, title: 'DNS 链路', icon: 'globe', state: state, every: EVERY, page: page, items: items, note: chain,
+		metrics_raw: metrics_raw, stats_scope: 'dnsmasq_process_cumulative', timestamp: time() };
 	if (degraded)
 		answer.note = chain + ' · 容灾已接管';
 	return answer;

@@ -1,3 +1,8 @@
+## AthenaWrt firmware 1.0.22 provider update
+
+- Athena tile package 1.0.0-r3: additive raw DNS/AdGuard counters with null missing values, scope and timestamps; no ACL expansion or service mutation.
+- Does not prove live DNS resolution; paired main firmware RPC exposes conservative process-config evidence.
+
 # Changelog
 
 User-visible changes per release, newest first. Dates are the tag dates.
