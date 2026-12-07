@@ -33,6 +33,7 @@
                              the tests
      luci.vantage set_alias  { mac, name, icon } -> uci vantage in the
                              store's overlay, committed at once
+     luci.vantage set_port   { device, name, icon }, likewise (#196)
    tests/plugin.test.js checks this file, the real plugin (when a host
    ucode binary is available) and names.js against the same cases, so the
    three stay in step.
@@ -70,6 +71,7 @@ const POLICY = {
 	survey: { device: 'string' },
 	stations: { device: 'string', macs: 'array' },
 	set_alias: { mac: 'string', name: 'string', icon: 'string' },
+	set_port: { device: 'string', name: 'string', icon: 'string' },
 	set_quiet: { mac: 'string', quiet: 'boolean' }
 };
 
@@ -280,10 +282,57 @@ function storeSections(store, config) {
 	return Object.values(r.result[1].values || {}).sort((a, b) => (a['.index'] ?? 0) - (b['.index'] ?? 0));
 }
 
-/* The uci work of set_alias against a minimal cursor:
-     { sections(): [ { '.name', '.type', ... } ], add(type) -> sid,
+/* The uci work of set_alias and set_port against a minimal cursor:
+     { sections(): [ { '.name', '.type', ... } ], add(type, name) -> sid,
        set(sid, opt, value), del(sid, opt?), commit() -> bool,
-       revert()? } */
+       revert()? }
+   A new section gets a name of its own (the plugin's free_name): one
+   that libuci makes up for an unnamed section can be the name of a
+   section that is there.
+   One named section a key (the plugin's store_name): kind and opt are
+   the section type and the option that holds the key, same(s) whether a
+   section is the key's */
+function freeName(kind, sections) {
+	const used = new Set(sections.map(s => s['.name']));
+	let n = 1;
+	while (used.has(kind + n)) n++;
+	return kind + n;
+}
+
+function storeName(uci, kind, opt, key, same, name, icon, max) {
+	const sections = uci.sections(), all = sections.filter(s => s['.type'] === kind);
+	const mine = all.filter(same);
+	let sid = mine.length ? mine[0]['.name'] : null, op;
+	if (name === '') {
+		if (!sid) return { ok: true, op: 'none' };
+		mine.forEach(s => uci.del(s['.name']));
+		op = 'delete';
+	}
+	else {
+		if (sid) {
+			/* one section a key: update the first, drop duplicates */
+			mine.slice(1).forEach(s => uci.del(s['.name']));
+			if (icon === '' && mine[0].icon != null) uci.del(sid, 'icon');
+			op = 'set';
+		}
+		else {
+			if (all.length >= max) return { ok: false, error: 'too-many' };
+			sid = uci.add(kind, freeName(kind, sections));
+			if (!sid) return { ok: false, error: 'failed' };
+			op = 'add';
+		}
+		uci.set(sid, opt, key);
+		uci.set(sid, 'name', name);
+		if (icon !== '') uci.set(sid, 'icon', icon);
+	}
+	if (!uci.commit()) {
+		/* a failed commit leaves the change pending: drop it */
+		if (uci.revert) uci.revert();
+		return { ok: false, error: 'failed' };
+	}
+	return { ok: true, op };
+}
+
 function setAlias(uci, args) {
 	const mac = normMac(args.mac);
 	if (!mac || isMulticast(mac)) return { ok: false, error: 'invalid-mac' };
@@ -291,38 +340,23 @@ function setAlias(uci, args) {
 	if (!v.ok) return v;
 	const icon = args.icon ?? '';
 	if (icon !== '' && !ICONS.includes(icon)) return { ok: false, error: 'invalid-icon' };
+	const r = storeName(uci, 'client', 'mac', mac, s => normMac(s.mac) === mac, v.value, icon, MAX_ALIASES);
+	return r.ok ? { ...r, mac } : r;
+}
 
-	const clients = uci.sections().filter(s => s['.type'] === 'client');
-	const mine = clients.filter(s => normMac(s.mac) === mac).map(s => s['.name']);
-	let op;
-	if (v.value === '') {
-		if (!mine.length) return { ok: true, op: 'none', mac };
-		mine.forEach(sid => uci.del(sid));
-		op = 'delete';
-	}
-	else if (mine.length) {
-		uci.set(mine[0], 'mac', mac);
-		uci.set(mine[0], 'name', v.value);
-		if (icon !== '') uci.set(mine[0], 'icon', icon);
-		else uci.del(mine[0], 'icon');
-		mine.slice(1).forEach(sid => uci.del(sid));
-		op = 'set';
-	}
-	else {
-		if (clients.length >= MAX_ALIASES) return { ok: false, error: 'too-many' };
-		const sid = uci.add('client');
-		if (!sid) return { ok: false, error: 'failed' };
-		uci.set(sid, 'mac', mac);
-		uci.set(sid, 'name', v.value);
-		if (icon !== '') uci.set(sid, 'icon', icon);
-		op = 'add';
-	}
-	if (!uci.commit()) {
-		/* a failed commit leaves the change pending: drop it */
-		if (uci.revert) uci.revert();
-		return { ok: false, error: 'failed' };
-	}
-	return { ok: true, op, mac };
+/* set_port (#196): a port section a device, at most MAX_PORT_NAMES; its
+   icon a station's or 'ap' */
+const MAX_PORT_NAMES = 64;
+const PORT_DEV = /^[A-Za-z0-9_.-]{1,15}$/;
+function setPort(uci, args) {
+	const device = args.device;
+	if (typeof device !== 'string' || !PORT_DEV.test(device)) return { ok: false, error: 'invalid-device' };
+	const v = validateName(args.name);
+	if (!v.ok) return v;
+	const icon = args.icon ?? '';
+	if (icon !== '' && icon !== 'ap' && !ICONS.includes(icon)) return { ok: false, error: 'invalid-icon' };
+	const r = storeName(uci, 'port', 'device', device, s => s.device === device, v.value, icon, MAX_PORT_NAMES);
+	return r.ok ? { ...r, device } : r;
 }
 
 /* set_quiet's uci work (#110): a quiet section per muted MAC, at most
@@ -332,13 +366,13 @@ function setQuiet(uci, args) {
 	const mac = normMac(args.mac);
 	if (!mac || isMulticast(mac)) return { ok: false, error: 'invalid-mac' };
 	if (typeof args.quiet !== 'boolean') return { ok: false, error: 'invalid-value' };
-	const quiet = uci.sections().filter(s => s['.type'] === 'quiet');
+	const sections = uci.sections(), quiet = sections.filter(s => s['.type'] === 'quiet');
 	const mine = quiet.filter(s => normMac(s.mac) === mac).map(s => s['.name']);
 	let op;
 	if (args.quiet) {
 		if (mine.length) return { ok: true, op: 'none', mac };
 		if (quiet.length >= MAX_QUIET) return { ok: false, error: 'too-many' };
-		const sid = uci.add('quiet');
+		const sid = uci.add('quiet', freeName('quiet', sections));
 		if (!sid) return { ok: false, error: 'failed' };
 		uci.set(sid, 'mac', mac);
 		op = 'add';
@@ -556,7 +590,7 @@ function storeCursor(store) {
 			const r = u('get', {});
 			return ok(r) ? Object.values(r.result[1].values || {}) : [];
 		},
-		add: type => { const r = u('add', { type }); return ok(r) ? r.result[1].section : null; },
+		add: (type, name) => { const r = u('add', { type, name }); return ok(r) ? r.result[1].section : null; },
 		set: (sid, opt, value) => u('set', { section: sid, values: { [opt]: value } }),
 		del: (sid, opt) => u('delete', opt == null ? { section: sid } : { section: sid, option: opt }),
 		commit: () => ok(u('commit', {}))
@@ -583,7 +617,7 @@ function call(store, method, args) {
 		return { result: [ 0, { routes: routes(kernelLookup(dump)) } ] };
 	}
 	if (store.uciSeed) store.uciSeed(CONFIG, { main: { '.anonymous': false, '.type': 'vantage', '.name': 'main' } });
-	return { result: [ 0, (method === 'set_quiet' ? setQuiet : setAlias)(storeCursor(store), args) ] };
+	return { result: [ 0, (method === 'set_quiet' ? setQuiet : method === 'set_port' ? setPort : setAlias)(storeCursor(store), args) ] };
 }
 
-module.exports = { OBJECT, POLICY, MAX_ALIASES, MAX_QUIET, MAX_SURVEY, MAX_STATIONS, NAME_MAX, ICONS, normMac, validateName, reduceWireless, wirelessFromConfig, configRadios, wirelessReply, apVlans, thermal, wired, neighbours, routes, kernelLookup, survey, stations, setAlias, setQuiet, argsOk, call };
+module.exports = { OBJECT, POLICY, MAX_ALIASES, MAX_QUIET, MAX_PORT_NAMES, MAX_SURVEY, MAX_STATIONS, NAME_MAX, ICONS, normMac, validateName, reduceWireless, wirelessFromConfig, configRadios, wirelessReply, apVlans, thermal, wired, neighbours, routes, kernelLookup, survey, stations, setAlias, setQuiet, setPort, argsOk, call };

@@ -138,15 +138,15 @@ function wiredShim(c) {
 }
 
 /* the same cases through the stand-in, with a cursor that behaves like
-   the ucode test double (section ids cfg000001, cfg000002, ...) */
+   the ucode test double (a new section under the name it is given) */
 function runShim(cases) {
 	return cases.map(c => {
 		const orig = JSON.parse(JSON.stringify(c.sections || []));
-		let sections = JSON.parse(JSON.stringify(orig)), seq = 0, committed = false, reverted = false;
+		let sections = JSON.parse(JSON.stringify(orig)), committed = false, reverted = false;
 		const find = sid => sections.find(s => s['.name'] === sid);
 		const cursor = {
 			sections: () => sections.map(s => Object.assign({}, s)),
-			add: type => { const sid = 'cfg' + (++seq).toString(16).padStart(6, '0'); sections.push({ '.name': sid, '.type': type, '.anonymous': true }); return sid; },
+			add: (type, sid) => { assert.ok(/^[A-Za-z0-9_]+$/.test(sid) && !find(sid), 'a new section\'s name: ' + sid); sections.push({ '.name': sid, '.type': type, '.anonymous': false }); return sid; },
 			set: (sid, opt, v) => { const s = find(sid); if (s) s[opt] = v; },
 			del: (sid, opt) => { if (opt != null) { const s = find(sid); if (s) delete s[opt]; } else sections = sections.filter(s => s['.name'] !== sid); },
 			commit: () => { if (c.fail_commit) return false; committed = true; return true; },
@@ -162,6 +162,7 @@ function runShim(cases) {
 			: c.method === 'stations' ? { stations: shim.stations((c.args || {}).device, (c.args || {}).macs, c.wireless_uci ?? null, d => NETDEVS.includes(d),
 				d => WIFI_NET.includes(d) || QCA_NET.includes(d), mac => stationReply(c, (c.args || {}).device, mac)) }
 			: c.method === 'set_quiet' ? shim.setQuiet(cursor, c.args || {})
+			: c.method === 'set_port' ? shim.setPort(cursor, c.args || {})
 			: shim.setAlias(cursor, c.args || {});
 		return { status: 0, reply, sections: committed ? sections : orig, reverted };
 	});
@@ -184,6 +185,9 @@ const norm = v => JSON.parse(JSON.stringify(v));
 const MAC = '00:00:5e:00:53:21';
 const client = (sid, mac, name, icon) => Object.assign({ '.name': sid, '.type': 'client', '.anonymous': true, mac, name }, icon ? { icon } : {});
 const quietSec = (sid, mac) => ({ '.name': sid, '.type': 'quiet', '.anonymous': true, mac });
+const portSec = (sid, device, name, icon) => Object.assign({ '.name': sid, '.type': 'port', '.anonymous': true, device, name }, icon ? { icon } : {});
+/* a section the plugin made: under a name, as it sets it */
+const named = s => Object.assign({}, s, { '.anonymous': false });
 
 /* names: [ input, ok, value ] as validateAlias sees them */
 const NAMES = [
@@ -459,6 +463,31 @@ const BEHAVIOUR = [
 	(() => { const s = []; for (let i = 0; i < 512; i++) s.push(client('s' + i, '02:00:5e:00:' + (i >> 8).toString(16).padStart(2, '0') + ':' + (i & 255).toString(16).padStart(2, '0'), 'n' + i)); return { method: 'set_quiet', sections: s, args: { mac: MAC, quiet: true } }; })()
 ];
 
+/* set_port (#196): a port section a device, beside the names; its icon a station's or 'ap' */
+const PORT_FULL = () => Array.from({ length: 64 }, (_, i) => portSec('p' + i, 'lan' + i, 'n' + i));
+const PORT_CASES = [
+	{ method: 'set_port', args: { device: 'lan3', name: '  Upstairs   access point ', icon: 'ap' } },
+	{ method: 'set_port', sections: [ client('a', MAC, 'TV'), portSec('p', 'lan3', 'Old', 'ap') ], args: { device: 'lan3', name: 'Desk switch', icon: '' } },
+	{ method: 'set_port', sections: [ portSec('p', 'lan3', 'One'), portSec('q', 'lan3', 'Two'), portSec('r', 'lan4', 'Other') ], args: { device: 'lan3', name: 'Only', icon: 'printer' } },
+	{ method: 'set_port', sections: [ portSec('p', 'lan3', 'One'), portSec('q', 'lan3', 'Two'), portSec('r', 'lan4', 'Other') ], args: { device: 'lan3', name: '' } },
+	{ method: 'set_port', sections: [ portSec('r', 'lan4', 'Other') ], args: { device: 'lan3' } },
+	{ method: 'set_port', args: { device: 'eth0.1', name: 'Switch' } },
+	/* what is no device's name, no name, no icon of a port */
+	{ method: 'set_port', args: { device: 'lan 3', name: 'x' } },
+	{ method: 'set_port', args: { device: 'x'.repeat(16), name: 'x' } },
+	{ method: 'set_port', args: { device: '', name: 'x' } },
+	{ method: 'set_port', args: { name: 'No device' } },
+	{ method: 'set_port', args: { device: 'lan3', name: 'a\u202eb' } },
+	{ method: 'set_port', args: { device: 'lan3', name: 'x'.repeat(49) } },
+	{ method: 'set_port', args: { device: 'lan3', name: 'x', icon: 'rocket' } },
+	{ method: 'set_port', args: { device: 'lan3', name: 'x' }, fail_commit: true },
+	/* refused by rpcd's argument policy, before the plugin */
+	{ method: 'set_port', args: { device: 5, name: 'x' } },
+	{ method: 'set_port', args: { device: 'lan3', name: 'x', mac: MAC } },
+	/* 64 at most; one of them can still be renamed */
+	{ method: 'set_port', sections: PORT_FULL(), args: { device: 'wan', name: 'x' } },
+	{ method: 'set_port', sections: PORT_FULL(), args: { device: 'lan7', name: 'Seven' } }
+];
 const NAME_CASES = NAMES.map(([ n ]) => ({ method: 'set_alias', args: { mac: MAC, name: n } }));
 const MAC_CASES = MACS.map(m => ({ method: 'set_alias', args: { mac: m, name: 'x' } }));
 /* survey: a channel survey dump as ucode's nl80211 gives it
@@ -591,7 +620,21 @@ const STATION_CASES = [
 	stationsOf(5, [ STA[0] ]), stationsOf('ath0', STA[0]), stationsOf('ath0', { [STA[0]]: true }),
 	{ method: 'stations', args: { device: 'ath0', macs: [ STA[0] ], extra: 'x' }, wireless_uci: QCA }
 ];
-const ALL = BEHAVIOUR.concat(NAME_CASES, MAC_CASES, SURVEY_CASES, QCA_CASES, VLAN_CASES, NEIGH_CASES, STATION_CASES);
+/* A new section's name. libuci names an unnamed section by its place in
+   the file (cfg + its number + a hash of its type), and a config restored
+   from `uci -n export` keeps such names: RESTORED is the second of two
+   ports after the first was deleted, whose name is the one libuci gives
+   the next port added. The plugin picks <type><n>, the first that no
+   section of any type has */
+const RESTORED = named(portSec('cfg03614a', 'lan2', 'Two'));
+const NEW_NAME_CASES = [
+	{ method: 'set_port', sections: [ RESTORED ], args: { device: 'lan3', name: 'Three' } },
+	{ method: 'set_port', sections: [ named(portSec('port1', 'lan1', 'One')), named(client('port2', MAC, 'TV')), portSec('cfg04614a', 'lan2', 'Two') ], args: { device: 'lan3', name: 'Three' } },
+	{ method: 'set_alias', sections: [ named(client('client1', '00:00:5e:00:53:22', 'Other')), named(quietSec('client3', MAC)) ], args: { mac: MAC, name: 'TV' } },
+	{ method: 'set_quiet', sections: [ named(quietSec('quiet1', '00:00:5e:00:53:22')), named(client('quiet2', MAC, 'TV')) ], args: { mac: MAC, quiet: true } }
+];
+
+const ALL = BEHAVIOUR.concat(NAME_CASES, MAC_CASES, SURVEY_CASES, QCA_CASES, VLAN_CASES, NEIGH_CASES, STATION_CASES, PORT_CASES, NEW_NAME_CASES);
 
 /* -------------------------------------------------------------- tests */
 
@@ -620,7 +663,7 @@ test('MACs: the stand-in and names.js normalise alike; multicast is refused', ()
 test('stand-in: set_alias keeps one section per MAC, caps at 512, refuses bad input', () => {
 	const r = runShim(BEHAVIOUR);
 	assert.deepEqual(r[0].reply, { ok: true, op: 'add', mac: MAC });
-	assert.deepEqual(r[0].sections, [ client('cfg000001', MAC, 'TV', 'tv') ]);
+	assert.deepEqual(r[0].sections, [ named(client('client1', MAC, 'TV', 'tv')) ]);
 	assert.deepEqual(r[3].reply, { ok: false, error: 'invalid-icon' });
 	assert.deepEqual(r[4].sections, [ Object.assign(client('cfgold', MAC, 'New', 'phone')) ]);
 	assert.deepEqual(r[5].sections, [ client('cfgold', MAC, 'New') ]);
@@ -644,6 +687,70 @@ test('stand-in: set_alias keeps one section per MAC, caps at 512, refuses bad in
 		assert.equal(s['.type'], 'client');
 		assert.ok(names.validateAlias(s.name).ok, 'stored names pass validateAlias');
 	}
+});
+
+test('stand-in: set_port keeps one section a device, caps at 64, refuses bad input; names.js takes the same devices and icons', () => {
+	const r = runShim(PORT_CASES);
+	assert.deepEqual(r[0].reply, { ok: true, op: 'add', device: 'lan3' });
+	assert.deepEqual(r[0].sections, [ named(portSec('port1', 'lan3', 'Upstairs access point', 'ap')) ]);
+	assert.deepEqual([ r[1].reply, r[1].sections ], [ { ok: true, op: 'set', device: 'lan3' }, [ client('a', MAC, 'TV'), portSec('p', 'lan3', 'Desk switch') ] ], 'the icon removed, a station\'s name untouched');
+	assert.deepEqual(r[2].sections, [ portSec('p', 'lan3', 'Only', 'printer'), portSec('r', 'lan4', 'Other') ], 'its duplicates dropped');
+	assert.deepEqual([ r[3].reply, r[3].sections ], [ { ok: true, op: 'delete', device: 'lan3' }, [ portSec('r', 'lan4', 'Other') ] ]);
+	assert.deepEqual(r[4].reply, { ok: true, op: 'none', device: 'lan3' }, 'no name removes, and there was none');
+	assert.deepEqual(r[5].sections, [ named(portSec('port1', 'eth0.1', 'Switch')) ], 'a VLAN\'s device is a device');
+	assert.deepEqual(r.slice(6, 13).map(x => x.reply.error), [ 'invalid-device', 'invalid-device', 'invalid-device', 'invalid-device', 'invalid-name', 'name-too-long', 'invalid-icon' ]);
+	assert.deepEqual([ r[13].reply, r[13].sections, r[13].reverted ], [ { ok: false, error: 'failed' }, [], true ], 'a failed commit drops the pending change');
+	assert.deepEqual(r.slice(14, 16).map(x => x.status), [ 2, 2 ]);
+	assert.deepEqual([ r[16].reply, r[16].sections.length ], [ { ok: false, error: 'too-many' }, 64 ]);
+	assert.deepEqual([ r[17].reply, r[17].sections.length, r[17].sections[7].name ], [ { ok: true, op: 'set', device: 'lan7' }, 64, 'Seven' ]);
+	assert.equal(shim.MAX_PORT_NAMES, names.PORT_MAX);
+	/* what the page offers and reads is what the plugin stores */
+	for (const d of [ 'lan3', 'eth0.1', 'x'.repeat(15), 'x'.repeat(16), 'lan 3', '', 'a/b', 5, null ]) {
+		const ok = typeof d === 'string' && runShim([ { method: 'set_port', args: { device: d, name: 'x' } } ])[0].reply.ok === true;
+		assert.equal(names.validPortDev(d), ok, JSON.stringify(d));
+	}
+	for (const ic of names.PORT_ICONS.concat([ 'rocket', 'AP' ]))
+		assert.equal(runShim([ { method: 'set_port', args: { device: 'lan3', name: 'x', icon: ic } } ])[0].reply.ok, names.validPortIcon(ic) === ic, ic);
+	for (const x of r) for (const sec of x.sections.filter(q => q['.type'] === 'port')) {
+		assert.ok(names.validateAlias(sec.name).ok && names.validPortDev(sec.device), 'stored names and devices pass names.js');
+		assert.deepEqual(Object.keys(names.portMap([ sec ])), [ sec.device ], 'and are read back by portMap');
+	}
+});
+
+
+test('a new section gets a name that no section has: one restored from an export keeps its name and its options', () => {
+	for (const r of [ runShim(NEW_NAME_CASES), runUcode(NEW_NAME_CASES) ]) {
+		assert.deepEqual([ r[0].reply, r[0].sections ], [ { ok: true, op: 'add', device: 'lan3' }, [ RESTORED, named(portSec('port1', 'lan3', 'Three')) ] ], 'lan2 keeps its name');
+		assert.deepEqual(r[1].sections.map(x => [ x['.name'], x['.type'], x.device || x.mac, x.name ]),
+			[ [ 'port1', 'port', 'lan1', 'One' ], [ 'port2', 'client', MAC, 'TV' ], [ 'cfg04614a', 'port', 'lan2', 'Two' ], [ 'port3', 'port', 'lan3', 'Three' ] ], 'past the names of every type');
+		assert.deepEqual(r[2].sections.map(x => x['.name']), [ 'client1', 'client3', 'client2' ]);
+		assert.deepEqual(r[3].sections.map(x => [ x['.name'], x['.type'] ]), [ [ 'quiet1', 'quiet' ], [ 'quiet2', 'client' ], [ 'quiet3', 'quiet' ] ]);
+	}
+});
+
+/* the uci double refuses `add`, fails the set of a case's fail_set option
+   and does not load config vantage for no_config; like libuci, it fails
+   the removal of an option that is not there */
+test('the real plugin: a step that fails is no success and commits nothing; a config that does not load is no "nothing to remove"', () => {
+	const stored = [ client('a', MAC, 'TV'), portSec('p', 'lan3', 'Old') ];
+	const r = runUcode([
+		{ method: 'set_port', fail_set: 'name', args: { device: 'lan4', name: 'New' } },
+		{ method: 'set_port', fail_set: 'device', sections: stored, args: { device: 'lan3', name: 'New' } },
+		{ method: 'set_alias', fail_set: 'icon', sections: stored, args: { mac: MAC, name: 'TV', icon: 'tv' } },
+		{ method: 'set_quiet', fail_set: 'mac', args: { mac: MAC, quiet: true } },
+		{ method: 'set_port', no_config: true, sections: stored, args: { device: 'lan3', name: '' } },
+		{ method: 'set_alias', no_config: true, sections: stored, args: { mac: MAC, name: 'New' } },
+		{ method: 'set_quiet', no_config: true, sections: [ quietSec('q', MAC) ], args: { mac: MAC, quiet: false } },
+		/* no icon stored, none given: nothing to remove, and no failure for it */
+		{ method: 'set_port', sections: stored, args: { device: 'lan3', name: 'New', icon: '' } }
+	]);
+	for (const x of r.slice(0, 7)) {
+		assert.deepEqual(x.reply, { ok: false, error: 'failed' });
+		assert.equal(x.reverted, false, 'nothing was staged: no revert, which would drop what others staged');
+	}
+	assert.deepEqual(r[0].sections, []);
+	for (const i of [ 1, 2, 4, 5 ]) assert.deepEqual(r[i].sections, stored, 'case ' + i);
+	assert.deepEqual([ r[7].reply, r[7].sections[1] ], [ { ok: true, op: 'set', device: 'lan3' }, portSec('p', 'lan3', 'New') ]);
 });
 
 test('stand-in: wireless keeps the fields the view reads and no secret', () => {

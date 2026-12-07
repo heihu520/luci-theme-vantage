@@ -395,6 +395,49 @@ test('client rates: a station that roams between wl0 and wl1 between two lane st
 	assert.equal(c.self.st.staRates[A], undefined, 'not wl1\'s rate for a station now on wl0');
 }));
 
+/* The same for the poll alone, without the 2 s lane: its rate of a
+   station is of one interface too. The first poll that lists it on
+   another one starts it over, the next gives a rate */
+test('client rates, the poll alone: a station that roams between wl0 and wl1 between two polls gets no rate from two associations', () => router(async c => {
+	c.pick = '5';
+	const on = { [A]: 'wl0', [B]: 'wl1' };
+	const sta = mac => ({ mac: mac.toUpperCase(), signal: -50, rx: { bytes: c.bytes[mac] }, tx: { bytes: 2 * c.bytes[mac] } });
+	REPLIES['iwinfo assoclist'] = device => Promise.resolve([ A, B ].filter(mac => on[mac] === device).map(sta));
+	const step = async bytes => { c.t += 5000; Object.assign(c.bytes, bytes); await c.poll(); };
+	await c.poll();
+	await step({ [A]: 5000, [B]: 5000 });
+	assert.deepEqual(c.self.st.staRates[A], { rx: 8000, tx: 16000 }, 'on wl0');
+	/* to wl1, where this association's counters happen to be larger than the old one's */
+	on[A] = 'wl1';
+	await step({ [A]: 50000, [B]: 10000 });
+	assert.equal(c.client(A).ifname, 'wl1');
+	assert.equal(c.self.st.staRates[A], undefined, 'no rate of wl1\'s counters against wl0\'s (72 kbit/s)');
+	assert.deepEqual(c.self.st.staRates[B], { rx: 8000, tx: 16000 }, 'the station that stayed keeps its rate');
+	await step({ [A]: 55000, [B]: 15000 });
+	assert.deepEqual(c.self.st.staRates[A], { rx: 8000, tx: 16000 }, 'then one of two readings on wl1');
+}));
+
+/* A poll that rates no station keeps the rates it had. Alone on the
+   router, a station that moved is such a poll: its rate on the old
+   interface is not shown for the new one, nor drawn */
+test('client rates, the poll alone: the only station roams from wl0 to wl1: its rate on wl0 is not kept for wl1', () => router(async c => {
+	c.pick = '5';
+	let on = 'wl0';
+	REPLIES['iwinfo assoclist'] = device => Promise.resolve(device === on ? [ { mac: A.toUpperCase(), signal: -50, rx: { bytes: c.bytes[A] }, tx: { bytes: 2 * c.bytes[A] } } ] : []);
+	const step = async bytes => { c.t += 5000; c.bytes[A] = bytes; await c.poll(); };
+	await c.poll();
+	await step(5000);
+	assert.deepEqual(c.self.st.staRates[A], { rx: 8000, tx: 16000 }, 'on wl0');
+	on = 'wl1';
+	await step(50000);
+	assert.equal(c.client(A).ifname, 'wl1');
+	assert.equal(c.self.st.staRates[A], undefined, 'no rate from wl0 shown on wl1');
+	const last = c.self.st.clientHist[A].slice(-1)[0];
+	assert.ok(Number.isNaN(last[2]) && Number.isNaN(last[3]), 'and none drawn');
+	await step(55000);
+	assert.deepEqual(c.self.st.staRates[A], { rx: 8000, tx: 16000 }, 'then one of two readings on wl1');
+}));
+
 /* Per-device traffic (luci-app-vantage-traffic) follows the pick saved for
    every browser: its plugin reads every 2 s where a read is quick enough.
    The lane asks it then, never waiting for it, and its answer is taken in
