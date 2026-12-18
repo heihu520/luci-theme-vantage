@@ -64,7 +64,7 @@ var METHODS = {
 
 	buildClients: function() {
 		var self = this, el = this.el, ui = this.ui;
-		el.filter = E('input', { 'type': 'text', 'class': 'vt-filter-input', 'placeholder': _('Filter by name, address, SSID…'),
+		el.filter = E('input', { 'type': 'text', 'class': 'vt-filter-input vt-sens', 'placeholder': _('Filter by name, address, SSID…'),
 			'aria-label': _('Filter clients'), 'autocomplete': 'off', 'spellcheck': 'false',
 			'input': function(ev) { self.ui.filter = ev.target.value; self.pickClients(); } });
 		el.filterClear = E('button', { 'type': 'button', 'class': 'vt-filter-clear', 'aria-label': _('Clear filter', 'vantage'), 'hidden': 'hidden',
@@ -158,6 +158,15 @@ var METHODS = {
 
 	sortValue: function(c, key) {
 		var r = typeof c.port === 'string' ? this.listRate(c) : this.st.staRates[c.mac];
+		/* the list of both: a station's cells are read as a wired host's */
+		if (this.ui.kind === 'all') {
+			if (typeof c.port !== 'string') {
+				if (key === 'link') return c.tx && c.tx.rate || -1;
+				if (key === 'net') return (c.ssid + ' ' + c.band).toLowerCase();
+				if (key === 'seen') return c.connected == null ? Infinity : c.connected;
+			}
+			else if (key === 'link') return c.shared || !c.speed ? -1 : c.speed.mbps * 1000;
+		}
 		switch (key) {
 		case 'name': return String(c.name).toLowerCase();
 		case 'signal': return c.signal == null ? -999 : c.signal;
@@ -212,7 +221,7 @@ var METHODS = {
 			h.metaSig = metaSig;
 			var kids = [ h.name ];
 			if (g.vlan != null) kids.push(pill(_('VLAN %d').format(g.vlan), 'muted'));
-			if (addr) kids.push(E('span', { 'class': 'vt-group-addr vt-mono' }, [ addr ]));
+			if (addr) kids.push(E('span', { 'class': 'vt-group-addr vt-mono vt-sens' }, [ addr ]));
 			kids.push(h.count);
 			dom.content(h.head, kids);
 		}
@@ -239,14 +248,24 @@ var METHODS = {
 			if (/^band:/.test(chip) && c.band !== chip.slice(5)) return false;
 			if (chip === 'here' && c.ap) return false;
 			if (/^ap:/.test(chip) && !(c.ap && c.ap.id === chip.slice(3))) return false;
-			hay = [ c.name, c.macLabel, c.mac, c.ssid, c.bandLabel, c.gen, c.vendor, c.wps, c.nameSourceLabel ].concat(this.apWords(c));
+			hay = [ c.name, c.macLabel, c.mac, c.ssid, c.bandLabel, c.gen, c.vendor, c.wps, c.nameSourceLabel, c.network ].concat(this.apWords(c));
 		}
 		if (!q) return true;
+		var mixed = this.ui.kind === 'all' && chip !== 'offline';
 		hay = hay.concat(c.ips || []).join(' ').toLowerCase();
+		/* an address typed without its colons, or as 00-00-5e or 0000.5e53: found by the digits alone */
+		var digits = String(c.mac || '').toLowerCase().replace(/[^0-9a-f]/g, '');
 		/* "vlan 3", as a wired host's row says it: that VLAN's, and what is called that; not every row with a "vlan" and a 3 in it */
 		var vlan = /^vlan(?:[\s_-]+)?(\d+)$/.exec(q);
 		if (vlan) return c.vlan === +vlan[1] || (hay.match(/vlan(?:[\s_-]+)?\d+/g) || []).some(function(w) { return +w.replace(/\D+/g, '') === +vlan[1]; });
-		return q.split(/\s+/).every(function(w) { return hay.indexOf(w) >= 0; });
+		return q.split(/\s+/).every(function(w) {
+			/* In All a whole kind word takes precedence over names such as wifi-bridge. */
+			if (mixed && w === 'wired') return typeof c.port === 'string';
+			if (mixed && (w === 'wifi' || w === 'wi-fi')) return typeof c.port !== 'string';
+			if (hay.indexOf(w) >= 0) return true;
+			var d = w.replace(/[:.-]/g, '');
+			return d.length >= 4 && /^[0-9a-f]+$/.test(d) && digits.indexOf(d) >= 0;
+		});
 	},
 
 	/* a wired host a paired access point reports: added from its report,
@@ -266,6 +285,11 @@ var METHODS = {
 		var self = this, m = this.m, st = this.st, out;
 		/* the named devices in neither list: a filter only while there are any */
 		var off = (m.offline || []).length;
+		if (this.ui.kind === 'all') {
+			out = [ [ 'all', _('All'), m.clients.length + (m.wiredHosts || []).length ] ];
+			if (off) out.push([ 'offline', _('Offline'), off ]);
+			return out;
+		}
 		if (this.ui.kind === 'wired') {
 			var hosts = m.wiredHosts, ports = [];
 			out = [ [ 'all', _('All'), hosts.length ] ];
@@ -273,7 +297,7 @@ var METHODS = {
 			hosts.forEach(function(h) { if (!h.ap && ports.indexOf(h.port) < 0) ports.push(h.port); });
 			/* a named port's chip goes by its name (config port) */
 			if (ports.length > 1) ports.sort().forEach(function(p) { out.push([ 'port:' + p, (self.portName(p) || { name: p }).name, hosts.filter(function(h) { return h.port === p; }).length ]); });
-			var via = this.aps().map(function(a) { return [ 'ap:' + a.id, _('Via %s').format(a.name), hosts.filter(function(h) { return self.behindAp(h, a.id); }).length ]; })
+			var via = this.aps().map(function(a) { return [ 'ap:' + a.id, _('Via %s').format(a.name), hosts.filter(function(h) { return self.behindAp(h, a.id); }).length, false, true ]; })
 				.filter(function(d) { return d[2] > 0; });
 			if (via.length) out = out.concat([ [ 'here', _('This device'), hosts.filter(function(h) { return !h.ap; }).length ] ], via);
 			if (off) out.push([ 'offline', _('Offline'), off ]);
@@ -284,7 +308,7 @@ var METHODS = {
 		m.clients.forEach(function(c) { if (c.band && bands.indexOf(c.band) < 0) bands.push(c.band); });
 		bands.sort().forEach(function(b) { out.push([ 'band:' + b, wifi.bandLabel(b), m.clients.filter(function(c) { return c.band === b; }).length ]); });
 		/* where the stations are: this device or a paired access point */
-		var aps = this.aps().map(function(a) { return [ 'ap:' + a.id, _('Via %s').format(a.name), m.clients.filter(function(c) { return c.ap && c.ap.id === a.id; }).length ]; })
+		var aps = this.aps().map(function(a) { return [ 'ap:' + a.id, _('Via %s').format(a.name), m.clients.filter(function(c) { return c.ap && c.ap.id === a.id; }).length, false, true ]; })
 			.filter(function(d) { return d[2] > 0; });
 		if (aps.length) out = out.concat([ [ 'here', _('This device'), m.clients.filter(function(c) { return !c.ap; }).length ] ], aps);
 		out.push([ 'active', _('Active'), m.clients.filter(function(c) { var r = st.staRates[c.mac]; return r && r.rx + r.tx > 8000; }).length ]);
@@ -305,7 +329,7 @@ var METHODS = {
 		var tag = el.filterTag.hidden ? '' : on[1];
 		if (this.tagSig !== tag) {
 			this.tagSig = tag;
-			dom.content(el.filterTag, tag ? [ E('span', {}, [ tag ]), icon('close') ] : []);
+			dom.content(el.filterTag, tag ? [ E('span', { 'class': on[4] ? 'vt-sens' : '' }, [ tag ]), icon('close') ] : []);
 			el.filterTag.setAttribute('aria-label', tag ? _('Remove filter: %s').format(tag) : '');
 		}
 		/* new counts, and a name given to a port or an access point
@@ -327,7 +351,7 @@ var METHODS = {
 			return E('button', { 'type': 'button', 'role': 'menuitemradio', 'aria-checked': String(sel), 'class': 'vt-fmenu-item' + (d[3] && d[2] ? ' vt-fmenu-warn' : ''),
 				'click': function() { ui.chip = d[0]; self.filterMenu(false); self.pickClients(); el.filterBtn.focus(); } }, [
 				E('span', { 'class': 'vt-fmenu-check', 'aria-hidden': 'true' }, [ sel ? icon('check') : '' ]),
-				E('span', { 'class': 'vt-fmenu-label' }, [ d[1] ]),
+				E('span', { 'class': 'vt-fmenu-label' + (d[4] ? ' vt-sens' : '') }, [ d[1] ]),
 				E('span', { 'class': 'vt-fmenu-n vt-tn' }, [ String(d[2]) ])
 			]);
 		}));
@@ -340,7 +364,8 @@ var METHODS = {
 		var so = this.ui.sorts[this.ui.kind], all = readSorts();
 		if (so.key === key) so.dir = -so.dir;
 		else { so.key = key; so.dir = (key === 'name' || key === 'ssid' || key === 'net' || key === 'seen') ? 1 : -1; }
-		if (this.ui.kind === 'wired') all.wired = { key: so.key, dir: so.dir };
+		if (this.ui.kind === 'all') all.all = { key: so.key, dir: so.dir };
+		else if (this.ui.kind === 'wired') all.wired = { key: so.key, dir: so.dir };
 		else all.wifi = { key: so.key, dir: so.dir };
 		writeSorts(all);
 		this.paintClients();
@@ -362,21 +387,24 @@ var METHODS = {
 		var defs = this.filterDefs();
 		if (scoped) {
 			var label = [ scoped.ssid || _('(hidden)'), scoped.band ? wifi.bandLabel(scoped.band) : '', ap ? ap.name : '' ].filter(Boolean).join(' · ');
-			defs.push([ 'ssid', label, m.clients.filter(function(c) { return self.inScope(c); }).length ]);
+			defs.push([ 'ssid', label, m.clients.filter(function(c) { return self.inScope(c); }).length, false, true ]);
 		}
 		else if (apId && !defs.some(function(d) { return d[0] === ui.chip; }))
-			defs.push([ ui.chip, ap ? _('Via %s').format(ap.name) : _('Access point'), 0 ]);
+			defs.push([ ui.chip, ap ? _('Via %s').format(ap.name) : _('Access point'), 0, false, !!ap ]);
 		if (!defs.some(function(d) { return d[0] === ui.chip; })) ui.chip = 'all';
 		/* Offline: the named devices that are in neither list, a list of
 		   its own (no Wi-Fi or wired count has them); a click on Wi-Fi or
 		   Wired goes back to that list */
 		var off = ui.chip === 'offline';
-		var wired = !off && ui.kind === 'wired', all = off ? m.offline : wired ? hosts : m.clients;
+		/* All: stations and wired hosts in one list, each row in its own
+		   kind's cells, under the five columns the two share */
+		var mixed = !off && ui.kind === 'all';
+		var wired = !off && ui.kind === 'wired', all = off ? m.offline : mixed ? m.clients.concat(hosts) : wired ? hosts : m.clients;
 		el.kinds.hidden = !both;
 		var kindSig = both ? [ off ? 'offline' : ui.kind, m.clients.length, hosts.length ].join(' ') : '';
 		if (this.kindSig !== kindSig) {
 			this.kindSig = kindSig;
-			dom.content(el.kinds, !both ? [] : [ [ 'wifi', _('Wi-Fi'), m.clients.length ], [ 'wired', _('Wired'), hosts.length ] ].map(function(k) {
+			dom.content(el.kinds, !both ? [] : [ [ 'all', _('All'), m.clients.length + hosts.length ], [ 'wifi', _('Wi-Fi'), m.clients.length ], [ 'wired', _('Wired'), hosts.length ] ].map(function(k) {
 				var on = !off && ui.kind === k[0];
 				return E('button', { 'type': 'button', 'class': 'vt-kind' + (on ? ' vt-kind-on' : ''), 'aria-pressed': String(on),
 					'click': function() { if (ui.kind !== k[0] || ui.chip === 'offline') { ui.kind = k[0]; ui.chip = 'all'; self.pickClients(); } } }, [
@@ -384,7 +412,7 @@ var METHODS = {
 				]);
 			}));
 		}
-		var hint = ui.kind === 'wired' ? _('Filter by name, address, port…') : _('Filter by name, address, SSID…');
+		var hint = ui.kind === 'all' ? _('Filter by name, address, SSID, port…') : ui.kind === 'wired' ? _('Filter by name, address, port…') : _('Filter by name, address, SSID…');
 		if (el.filter.getAttribute('placeholder') !== hint) el.filter.setAttribute('placeholder', hint);
 
 		this.paintFilters(defs);
@@ -393,6 +421,8 @@ var METHODS = {
 		/* header with sort buttons; wired hosts have a link and when the
 		   bridge last heard from them instead of radio figures */
 		var cols = off ? [ [ 'name', _('Device') ], [ 'net', _('Last address') ], [ 'seen', _('Last seen') ] ]
+			: mixed ? [ [ 'name', _('Device') ], [ 'link', _('Link', 'vantage') ], [ 'net', _('Network') ], [ 'live', _('Live') ],
+			[ 'seen', _('Seen', 'vantage'), _('A station: how long it has been connected. A wired device: when it was last heard.') ] ]
 			: wired ? [ [ 'name', _('Device') ], [ 'link', _('Link', 'vantage') ], [ 'net', _('Network') ], [ 'live', _('Live') ],
 			[ 'seen', _('Last heard'), _('A device leaves this list about five minutes after it was last heard') ] ]
 			: [ [ 'name', _('Device') ], [ 'signal', _('Signal') ], [ 'ssid', _('Network') ], [ 'rate', _('Link rate') ], [ 'live', _('Live') ], [ 'exp', _('Experience') ], [ 'time', _('Online', 'vantage') ] ];
@@ -410,7 +440,7 @@ var METHODS = {
 		this.headSig = headSig;
 
 		var list = all.filter(L.bind(this.matches, this));
-		var gone = !wired && (ui.chip === 'all' || ui.chip === 'new') ? st.gone.map(function(g) { return Object.assign({}, g.client, { gone: true, goneAt: g.at }); }).filter(function(c) {
+		var gone = !wired && !mixed && (ui.chip === 'all' || ui.chip === 'new') ? st.gone.map(function(g) { return Object.assign({}, g.client, { gone: true, goneAt: g.at }); }).filter(function(c) {
 			return !ui.filter || self.matches(Object.assign({}, c, { isNew: false }));
 		}) : [];
 		if (ui.chip === 'new') gone = [];
@@ -419,7 +449,7 @@ var METHODS = {
 		   networks in the order picked, the clients of each by name (those
 		   that left last among them); one network shows no heading */
 		var groups = null;
-		if (!off && so.key === (wired ? 'net' : 'ssid') && all.length) {
+		if (!off && so.key === (wired || mixed ? 'net' : 'ssid') && all.length) {
 			groups = new Map();
 			all.concat(gone).forEach(function(c) { groups.set(c, self.groupOf(c)); });
 			var first = groups.get(all[0]).key;
@@ -446,20 +476,21 @@ var METHODS = {
 		if (groups) list.forEach(function(c) { var k = groups.get(c).key; counts[k] = (counts[k] || 0) + 1; });
 
 		var maxRate = 0;
-		all.forEach(function(c) { var r = wired ? self.listRate(c) : st.staRates[c.mac]; if (r && r.rx + r.tx > maxRate) maxRate = r.rx + r.tx; });
+		all.forEach(function(c) { var r = wired || (mixed && typeof c.port === 'string') ? self.listRate(c) : st.staRates[c.mac]; if (r && r.rx + r.tx > maxRate) maxRate = r.rx + r.tx; });
 
 		var keep = new Set(), at = 0, under = null, added = false;
 		this.rowHandle = this.rowHandle || new Map();
 		rows.forEach(function(c) {
 			var g = groups ? groups.get(c) : null;
+			var rowWired = wired || (mixed && typeof c.port === 'string');
 			if (g && g.key !== under) {
 				under = g.key;
-				var gk = 'group:' + (wired ? 'wired:' : '') + g.key, head = self.groupRow(gk, g, counts[g.key] || 0, wired, cols.length);
+				var gk = 'group:' + (mixed ? 'all:' : wired ? 'wired:' : '') + g.key, head = self.groupRow(gk, g, counts[g.key] || 0, wired || mixed, cols.length);
 				keep.add(gk);
 				if (el.tbody.children[at] !== head) el.tbody.insertBefore(head, el.tbody.children[at] || null);
 				at++;
 			}
-			var key = (off ? 'offline:' : wired ? 'wired:' : '') + (c.gone ? 'gone:' : '') + c.mac;
+			var key = (off ? 'offline:' : mixed ? 'all:' + (rowWired ? 'wired:' : '') : wired ? 'wired:' : '') + (c.gone ? 'gone:' : '') + c.mac;
 			keep.add(key);
 			var tr = self.rowMap.get(key), h = self.rowHandle.get(key);
 			if (!tr || !h) {
@@ -470,9 +501,13 @@ var METHODS = {
 					self.rowMap.set(key, tr);
 					added = true;
 				}
-				h = off ? self.makeOfflineRow() : wired ? self.makeWiredRow() : self.makeClientRow(!!c.gone);
+				h = off ? self.makeOfflineRow() : rowWired ? self.makeWiredRow() : self.makeClientRow(!!c.gone);
+				/* a station among wired hosts: the cells of the columns they share */
+				var cells = mixed && !rowWired ? [ h.tds[0], h.tds[3], h.tds[2], h.tds[4], h.tds[6] ] : h.tds;
+				/* the cards (app.css) show these two, which the Wi-Fi list's cards do not */
+				if (mixed && !rowWired) { h.rateTd.classList.add('vt-td-all', 'vt-td-link'); h.timeTd.classList.add('vt-td-all'); }
 				dom.content(tr, []);
-				h.tds.forEach(function(td) { tr.appendChild(td); });
+				cells.forEach(function(td) { tr.appendChild(td); });
 				self.rowHandle.set(key, h);
 			}
 			if (tr.getAttribute('data-mac') !== c.mac) tr.setAttribute('data-mac', c.mac);
@@ -484,7 +519,7 @@ var METHODS = {
 			/* each keyed row keeps its cells and mutates only changed values
 			   in place; rows already in order stay where they are */
 			if (off) self.updateOfflineRow(h, c);
-			else if (wired) self.updateWiredRow(h, c, maxRate);
+			else if (rowWired) self.updateWiredRow(h, c, maxRate);
 			else self.updateClientRow(h, c, maxRate);
 			if (el.tbody.children[at] !== tr) el.tbody.insertBefore(tr, el.tbody.children[at] || null);
 			at++;
@@ -499,13 +534,13 @@ var METHODS = {
 
 		var total = all.length;
 		txt(el.count, list.length !== total ? _('%d of %d').format(list.length, total)
-			: wired || off ? (total === 1 ? _('1 device') : _('%d devices').format(total))
+			: wired || mixed || off ? (total === 1 ? _('1 device') : _('%d devices').format(total))
 			: (total === 1 ? _('1 connected') : _('%d connected').format(total)));
 		el.count.hidden = both && !off && list.length === total;
 
 		el.clientsEmpty.hidden = list.length + gone.length > 0;
 		if (!el.clientsEmpty.hidden) {
-			var tabPartial = wired ? m.wiredPartial : m.wifiMissing;
+			var tabPartial = mixed ? m.wiredPartial || m.wifiMissing : wired ? m.wiredPartial : m.wifiMissing;
 			dom.content(el.clientsEmpty, apId && (!ap || ap.state !== 'ok') ? [
 				icon('info'), E('p', { 'class': 'vt-empty-title' }, [ _('No current report from this access point') ]),
 				E('button', { 'type': 'button', 'class': 'vt-btn', 'click': function() { ui.chip = 'all'; self.setFilter(''); } }, [ _('Show all clients') ])
@@ -533,8 +568,8 @@ var METHODS = {
 	   drops the octets when the second line is the MAC */
 	makeWho: function() {
 		var av = E('span', { 'class': 'vt-av' });
-		var label = E('div', { 'class': 'vt-who-label' });
-		var id = E('span', { 'class': 'vt-mono vt-who-id' });
+		var label = E('div', { 'class': 'vt-who-label vt-sens' });
+		var id = E('span', { 'class': 'vt-mono vt-who-id vt-sens' });
 		var sub = E('div', { 'class': 'vt-who-sub' }, [ id ]);
 		var td = E('td', { 'class': 'vt-td-name', 'data-title': _('Device') }, [
 			E('div', { 'class': 'vt-who' }, [
@@ -589,7 +624,7 @@ var METHODS = {
 		var who = this.makeWho();
 		var linkVal = E('b');
 		var linkSub = E('div', { 'class': 'vt-phy vt-phy-up vt-tn' });
-		var linkTd = E('td', { 'class': 'vt-td-link', 'data-title': _('Link', 'vantage') }, [
+		var linkTd = E('td', { 'class': 'vt-td-link', 'data-vt-tip': 'sens', 'data-title': _('Link', 'vantage') }, [
 			E('div', { 'class': 'vt-phy vt-tn' }, [ linkVal ]),
 			linkSub
 		]);
@@ -597,7 +632,7 @@ var METHODS = {
 		var netTd = E('td', { 'class': 'vt-td-net', 'data-title': _('Network') }, [ E('div', { 'class': 'vt-net' }, [ netSsid ]) ]);
 		var liveMuted = E('span', { 'class': 'vt-muted', 'title': _('Not counted per device on a shared port') }, [ fmt.DASH ]);
 		/* no title (null: no attribute) on any other row */
-		var liveTotal = E('span', { 'class': 'vt-tn vt-live-total' });
+		var liveTotal = E('span', { 'class': 'vt-tn vt-live-total', 'data-vt-tip': 'sens' });
 		var liveBar = E('span', { 'class': 'vt-mini-fill' });
 		var liveSplit = E('span', { 'class': 'vt-live-split vt-tn' });
 		var liveCell = E('div', { 'class': 'vt-live-cell' }, [
@@ -635,7 +670,7 @@ var METHODS = {
 			setTitle(h.linkTd, _('Port %s of %s').format(c.ap.port, c.ap.name));
 			setClass(h.linkVal, '');
 			txt(h.linkVal, speed);
-			setClass(h.linkSub, 'vt-phy vt-phy-up vt-phy-ap vt-tn');
+			setClass(h.linkSub, 'vt-phy vt-phy-up vt-phy-ap vt-tn vt-sens');
 			txt(h.linkSub, c.ap.name + ' · ' + c.ap.port);
 		} else {
 			setTitle(h.linkTd, (c.shared ? (c.switch ? _('%s is shared by %d devices behind the switch').format(c.port, c.peers)
@@ -683,7 +718,7 @@ var METHODS = {
 		this.updateWho(h.who, c, []);
 		var hasIp = c.ips.length > 0, seen = c.lastSeen != null;
 		setClass(h.netTd, 'vt-td-net' + (hasIp ? '' : ' vt-td-none'));
-		setClass(h.netVal, hasIp ? 'vt-mono' : 'vt-muted');
+		setClass(h.netVal, hasIp ? 'vt-mono vt-sens' : 'vt-muted');
 		txt(h.netVal, hasIp ? c.ips[0] : fmt.DASH);
 		setClass(h.seenTd, 'vt-td-seen vt-tn' + (seen ? '' : ' vt-td-none'));
 		txt(h.seenTd, seen ? fmt.ago(Date.now() - c.lastSeen) : fmt.DASH);
@@ -700,8 +735,10 @@ var METHODS = {
 		return _('Behind %s, its port %s').format(b.name, b.port);
 	},
 
-	ownText: function(o) {
-		return _('%s reports these as addresses of its own too: %s').format(o.name, o.macs.join(', '));
+	/* nodes: as E() children, the name and the addresses covered by Hide details */
+	ownText: function(o, nodes) {
+		var s = _('%s reports these as addresses of its own too: %s'), v = [ o.name, o.macs.join(', ') ];
+		return nodes ? kit.sensFmt(s, v.map(kit.sens)) : s.format(v[0], v[1]);
 	},
 
 	makeClientRow: function(gone) {
@@ -721,11 +758,11 @@ var METHODS = {
 			sigTd = E('td', { 'class': 'vt-td-signal', 'data-title': _('Signal') }, [ sigWrap ]);
 		}
 		/* without a paired access point the cell is as it was: no node added */
-		var netSsid = E('span', { 'class': 'vt-net-ssid' });
+		var netSsid = E('span', { 'class': 'vt-net-ssid vt-sens' });
 		var netBand = E('span', { 'class': 'vt-band vt-band-x' });
 		var netBadges = E('span', { 'class': 'vt-net-badges' }, [ netBand ]);
 		var netGen = E('span', { 'class': 'vt-gen' });
-		var netVia = E('div', { 'class': 'vt-net-via vt-muted' });
+		var netVia = E('div', { 'class': 'vt-net-via vt-muted vt-sens' });
 		var netTd = E('td', { 'class': 'vt-td-net', 'data-title': _('Network') }, [
 			E('div', { 'class': 'vt-net' }, [ netSsid, netBadges ])
 		]);

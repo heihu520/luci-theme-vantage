@@ -65,7 +65,7 @@ const MOTION_EVENT = 'vantage:tick';
    key, also what the dashboard reads under another theme) counts until
    the router has one. */
 /* this package's version, as its Makefile has it (tests/version.test.js) */
-const VERSION = '1.3.7';
+const VERSION = '1.3.9';
 /* Check for updates (Appearance): when asked, and never on its own unless
    the daily check below is on, the browser reads the project's 24.10
    package list on GitHub Pages (the same release as 25.12's), without
@@ -161,6 +161,7 @@ const ICONS = {
 	generic: [ [ 'circle', { cx: '12', cy: '12', r: '8' } ], [ 'circle', { cx: '12', cy: '12', r: '2.2' } ] ],
 	page: [ [ 'path', { d: 'M7 3.5h6.5l4.5 4.5v12.5H7z' } ], [ 'path', { d: 'M13.5 3.5V8H18' } ] ],
 	caret: [ [ 'path', { d: 'm9 6 6 6-6 6' } ] ],
+	back: [ [ 'path', { d: 'm15 6-6 6 6 6' } ] ],
 	down: [ [ 'path', { d: 'm6 9 6 6 6-6' } ] ],
 	search: [ [ 'circle', { cx: '11', cy: '11', r: '6.5' } ], [ 'path', { d: 'm16 16 4.5 4.5' } ] ],
 	sun: [ [ 'circle', { cx: '12', cy: '12', r: '4' } ], [ 'path', { d: 'M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4' } ] ],
@@ -170,6 +171,14 @@ const ICONS = {
 	info: [ [ 'circle', { cx: '12', cy: '12', r: '8.5' } ], [ 'path', { d: 'M12 11v5.5' } ], [ 'circle', { cx: '12', cy: '7.75', r: '.6' } ] ],
 	more: [ [ 'circle', { cx: '5.5', cy: '12', r: '.9' } ], [ 'circle', { cx: '12', cy: '12', r: '.9' } ], [ 'circle', { cx: '18.5', cy: '12', r: '.9' } ] ]
 };
+
+/* opened from the home screen as an app (manifest.json: standalone; iOS
+   sets navigator.standalone): the window has no browser bar, so no back
+   button but the page's. minimal-ui keeps the browser's. */
+function isStandalone(win) {
+	const mode = q => !!(win.matchMedia && win.matchMedia(q).matches);
+	return mode('(display-mode: standalone)') || mode('(display-mode: fullscreen)') || win.navigator.standalone === true;
+}
 
 function iconFor(name) {
 	if (/overview|dashboard|home/.test(name)) return 'dashboard';
@@ -1149,6 +1158,7 @@ return baseclass.extend({
 		this.trail = { all: new Set(), page: new Set() };
 
 		this.setupTheme();
+		this.setupStandalone();
 		this.setupIndicators();
 		this.setupNumerals();
 		this.setupForms();
@@ -1177,6 +1187,7 @@ return baseclass.extend({
 			this.dashboardGroups().forEach(g => this.appear.insertBefore(g, this.appearUnfocused));
 			this.syncAppearance();
 		}
+		if (this.updateOut && !this.updateOut.hidden && this.updateShown) this.tellNewer(this.updateOut, this.updateShown);
 		this.dp = (L.env.dispatchpath || []).slice();
 		this.missing = notFound(L.env.nodespec);
 
@@ -1914,6 +1925,11 @@ return baseclass.extend({
 		const dark = pref === 'dark' || (pref === 'auto' && sysDark);
 		this.root.setAttribute('data-darkmode', dark ? 'true' : 'false');
 		this.root.setAttribute('data-theme', pref);
+		/* the browser's own bars (an app window's title bar, Android's status
+		   bar) in the page's --bg, the pick's and not only the system's */
+		const bar = document.querySelector('meta[name="theme-color"]');
+		const bg = window.getComputedStyle(this.root).getPropertyValue('--bg').trim();
+		if (bar && bg && bar.getAttribute('content') !== bg) bar.setAttribute('content', bg);
 
 		/* the switch shows the pick (auto, sun, moon) and cycles: auto, the
 		   look the system doesn't have, the one it has, auto again, so the
@@ -2289,11 +2305,88 @@ return baseclass.extend({
 		return E('a', { 'href': 'https://github.com/anothaDev/luci-theme-vantage/releases/latest', 'target': '_blank', 'rel': 'noopener noreferrer' }, [ label ]);
 	},
 
-	/* "Version 1.0.17 is available. What's new" */
+	hasMenuPage(cat, page) {
+		const c = this.admin && this.admin.children && this.admin.children[cat];
+		return !!(c && ui && ui.menu && typeof ui.menu.getChildren === 'function' && ui.menu.getChildren(c).some(p => p.name === page));
+	},
+
+	softwarePage() {
+		if (this.hasMenuPage('system', 'package-manager')) return 'package-manager';
+		if (this.hasMenuPage('system', 'opkg')) return 'opkg';
+		return null;
+	},
+
+	pkgManager() {
+		if (this.hasMenuPage('system', 'package-manager')) return 'apk';
+		if (this.hasMenuPage('system', 'opkg')) return 'opkg';
+		const ver = this.board && this.board.release && typeof this.board.release.version === 'string' ? this.board.release.version : '';
+		return /^(23\.05|24\.10)\b/.test(ver) ? 'opkg' : 'apk';
+	},
+
+	upgradeCommand() {
+		const pkgs = [ 'luci-theme-vantage' ];
+		if (this.hasDashboard()) pkgs.push('luci-app-vantage');
+		if (this.hasMenuPage('network', 'vantage_aps')) pkgs.push('luci-app-vantage-aps');
+		if (this.hasMenuPage('system', 'vantage_updater')) pkgs.push('luci-app-vantage-updater');
+		if (this.pkgManager() === 'opkg') return 'opkg update && opkg upgrade ' + pkgs.join(' ');
+		/* Only file installs need their hash replaced. Respect version constraints
+		   and stop if a menu entry outlived its package. */
+		return 'apk update && (for p in ' + pkgs.join(' ') +
+			'; do apk info -e "$p" >/dev/null || exit 1; if grep -q "^$p><" /etc/apk/world; ' +
+			'then apk add --upgrade -- "$p"; else apk upgrade -- "$p"; fi || exit 1; done)';
+	},
+
+	copyCommand(text, btn) {
+		const fallback = () => {
+			let ok = false;
+			if (!document.body || !document.execCommand) return false;
+			const ta = E('textarea', { 'class': 'vt-copy-probe', 'readonly': '', 'tabindex': '-1', 'aria-hidden': 'true' }, [ text ]);
+			document.body.appendChild(ta);
+			try {
+				ta.focus();
+				ta.select();
+				ok = document.execCommand('copy') === true;
+			} catch (e) {}
+			if (ta.parentNode) ta.parentNode.removeChild(ta);
+			if (btn && btn.isConnected) btn.focus();
+			return ok;
+		};
+		const done = ok => {
+			clearTimeout(this.copyTimer);
+			btn.textContent = ok ? _('Copied') : _('Not copied');
+			this.copyTimer = setTimeout(() => {
+				if (btn.isConnected) btn.textContent = _('Copy upgrade command');
+			}, 2000);
+		};
+		if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function')
+			navigator.clipboard.writeText(text).then(() => done(true), () => done(fallback()));
+		else done(fallback());
+	},
+
+	/* "Version 1.0.17 is available. What's new" + Software/Updater link + copyable upgrade command */
 	tellNewer(out, latest) {
+		this.updateShown = latest;
 		out.textContent = '';
 		out.appendChild(document.createTextNode(_('Version %s is available.').format(latest) + ' '));
 		out.appendChild(this.releaseLink(_('What\'s new')));
+		const actions = [];
+		const canUrl = typeof L !== 'undefined' && L && typeof L.url === 'function';
+		if (canUrl && this.hasMenuPage('system', 'vantage_updater'))
+			actions.push(E('a', { 'href': L.url('admin', 'system', 'vantage_updater') }, [ _('Open updater') ]));
+		else {
+			const sw = this.softwarePage();
+			if (canUrl && sw) actions.push(E('a', { 'href': L.url('admin', 'system', sw) }, [ _('Software') ]));
+		}
+		const cmd = this.upgradeCommand();
+		const copyBtn = E('button', {
+			'type': 'button', 'class': 'vt-appear-check vt-appear-copy',
+			'title': cmd, 'aria-label': _('Copy upgrade command') + ': ' + cmd
+		}, [ _('Copy upgrade command') ]);
+		copyBtn.addEventListener('click', () => this.copyCommand(cmd, copyBtn));
+		if (actions.length) actions.push(document.createTextNode(' · '));
+		actions.push(copyBtn);
+		out.appendChild(document.createTextNode(' '));
+		out.appendChild(E('span', { 'class': 'vt-appear-actions' }, actions));
 		out.hidden = false;
 	},
 
@@ -2332,17 +2425,19 @@ return baseclass.extend({
 		   and with it the panel's keys */
 		if (btn.getAttribute('aria-disabled') === 'true') return;
 		btn.setAttribute('aria-disabled', 'true');
+		this.updateShown = null;
 		out.textContent = _('Checking…');
 		out.hidden = false;
 		this.askLatest()
 			.then(latest => {
 				if (newerVersion(versionParts(latest), versionParts(VERSION))) this.tellNewer(out, latest);
-				else out.textContent = _('Up to date');
+				else { this.updateShown = null; out.textContent = _('Up to date'); }
 			})
 			/* offline, or a router whose pages forbid the request (a
 			   Content-Security-Policy): the release page still opens */
 			.catch(e => {
 				if (window.console) console.warn('vantage: update check', e);
+				this.updateShown = null;
 				out.textContent = _('Could not check for updates.') + ' ';
 				out.appendChild(this.releaseLink(_('See the latest release')));
 			})
@@ -2392,7 +2487,7 @@ return baseclass.extend({
 		}
 		if (out && latest !== (this.updateTold || null)) {
 			if (latest) this.tellNewer(out, latest);
-			else { out.textContent = ''; out.hidden = true; }
+			else { this.updateShown = null; out.textContent = ''; out.hidden = true; }
 			this.updateTold = latest;
 		}
 		this.syncAppearance();
@@ -2467,6 +2562,22 @@ return baseclass.extend({
 		if (refocus && btn.isConnected) btn.focus();
 	},
 
+	/* ------------------------------------------- home screen app */
+
+	/* An app window opened from the home screen has no back button of the
+	   browser's (iOS has no system one either): the top bar gets one, first,
+	   while there is a page to go back to. Up a level is the crumbs'. */
+	setupStandalone() {
+		if (!isStandalone(window)) return;
+		const bar = document.querySelector('.vt-topbar');
+		if (!bar) return;
+		const label = _('Back');
+		const btn = E('button', { 'type': 'button', 'class': 'vt-icon-btn vt-back', 'aria-label': label, 'title': label }, [ svg('back', 18) ]);
+		btn.hidden = window.history.length < 2;
+		btn.addEventListener('click', () => window.history.back());
+		bar.insertBefore(btn, bar.firstChild);
+	},
+
 	/* --------------------------------------------------- host chip */
 
 	loadHost() {
@@ -2478,6 +2589,11 @@ return baseclass.extend({
 			this.board = board;
 			this.updateTitle();
 			this.applyBrand();
+			/* the name iOS offers for the home screen: this router's, where a
+			   login may see it (the templates carry the generic one) */
+			const appTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+			if (appTitle) appTitle.setAttribute('content', board.hostname);
+			if (this.updateOut && !this.updateOut.hidden && this.updateShown) this.tellNewer(this.updateOut, this.updateShown);
 			if (!chip) return;
 			chip.textContent = '';
 			/* device strings go in as text nodes (E() would parse a string as HTML) */

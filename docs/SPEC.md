@@ -35,10 +35,11 @@ port in one click, finding anything by typing — not from their look.
 | Package | Contents | Depends |
 |---|---|---|
 | `luci-theme-vantage` | ucode templates, CSS, icons, `menu-vantage.js` (shell: rail, top bar, palette, tabs, indicators), login page, its rpcd ACL (`/etc/config/vantage_theme` only), that config | `+luci-base` |
-| `luci-app-vantage` | dashboard + inspector views under `admin/dashboard` (landing page), its rpcd ACL (reads + its own config only), its rpcd ucode plugin `luci.vantage` (key-free wireless status, temperatures, the wired hosts of its bridges and of its networks without one, the radios' channel survey, validated alias writes), its executable rpcd plugin `luci.vantage.ports` (a DSA switch's own port counters, read with `ethtool -S`), `/etc/config/vantage` | `+luci-base +rpcd +rpcd-mod-iwinfo +rpcd-mod-ucode +ucode-mod-uci +ucode-mod-ubus +ucode-mod-fs +ucode-mod-rtnl +ucode-mod-nl80211` (rpcd-mod-iwinfo, ucode-mod-fs, ucode-mod-rtnl and ucode-mod-nl80211 beyond luci-base; Wi-Fi images already have rtnl and nl80211, as wifi-scripts needs them); reverse DNS (`rpcd-mod-rrdns`), mDNS (`umdns`), `ethtool` (a DSA switch's own counters) and hostapd's ubus objects are optional and degrade |
+| `luci-app-vantage` | dashboard + inspector views under `admin/dashboard` (landing page), its rpcd ACL (reads + its own config only), its rpcd ucode plugin `luci.vantage` (key-free wireless status, temperatures, the cause of the last kernel crashes kept in pstore, the wired hosts of its bridges and of its networks without one, the radios' channel survey, validated alias writes), its executable rpcd plugin `luci.vantage.ports` (a DSA switch's own port counters, read with `ethtool -S`), `/etc/config/vantage` | `+luci-base +rpcd +rpcd-mod-iwinfo +rpcd-mod-ucode +ucode-mod-uci +ucode-mod-ubus +ucode-mod-fs +ucode-mod-rtnl +ucode-mod-nl80211` (rpcd-mod-iwinfo, ucode-mod-fs, ucode-mod-rtnl and ucode-mod-nl80211 beyond luci-base; Wi-Fi images already have rtnl and nl80211, as wifi-scripts needs them); reverse DNS (`rpcd-mod-rrdns`), mDNS (`umdns`), `ethtool` (a DSA switch's own counters) and hostapd's ubus objects are optional and degrade |
 | `luci-app-vantage-aps` (optional) | the access points a router's dashboard shows, over SSH (section "Other access points"): the Network → Access points page, its rpcd ACL and ucode plugin `luci.vantage.pair` (pairing), the collector service (router) and the report command (access point) | `+luci-app-vantage +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci +ucode-mod-uloop`; Dropbear at run time (server on the access points, `dbclient` on the router), not as a dependency |
 | `luci-app-vantage-traffic` (optional, experimental) | per-device traffic for hosts that share a port of the router, from its connection tracking (section "Per-device traffic"): its rpcd ACL and an executable rpcd plugin, `luci.vantage.traffic`, which rpcd runs as a process of its own | `+luci-app-vantage +rpcd +ucode +ucode-mod-fs +ucode-mod-rtnl +ucode-mod-uci`; `kmod-nf-conntrack` with accounting at run time (a router's default), not as a dependency |
 | `luci-app-vantage-tailscale` (optional) | a read-only provider tile for the local Tailscale service | `+luci-app-vantage +ucode +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uloop` |
+| `luci-app-vantage-updater` (optional) | in-LuCI updater (**System → Vantage Updates**) for already-installed Vantage packages from the router's configured signed `apk`/`opkg` repository: its view, stylesheet, menu entry, admin-only ACL, pure ucode module `vantage.updater`, executable rpcd plugin `luci.vantage.updater` and detached worker `updater-worker` | `+luci-base +rpcd +ucode +ucode-mod-fs` |
 
 The theme is useful alone; the app alone works under any theme but is
 designed for Vantage. With both installed and another theme selected, the
@@ -189,8 +190,18 @@ everywhere: theme dir `vantage`, media URL `/luci-static/vantage`, uci
   carries a small dot, said in its label, and Appearance shows the
   manual check's line ("Version 1.1.0 is available." with the constant
   link). Both go once the running version is that one or a later one,
-  or the option is switched off, which also forgets the last try. There
-  is no update button: updating stays with the package manager.
+  or the option is switched off, which also forgets the last try. Beside
+  the notice, Appearance shows a **Copy upgrade command** button (using
+  `apk` on 25.12 or `opkg` on 24.10, inferred from LuCI's menu and
+  `system board`, listing the installed Vantage packages visible in the
+  menu). For apk it checks each package is installed and replaces only
+  file-install hash pins. Where LuCI's menu grants it, the notice also
+  shows an **Open updater** link (when
+  `luci-app-vantage-updater` is installed) or a **Software** link to
+  LuCI's own package manager page (`admin/system/package-manager` or
+  `admin/system/opkg`). The theme itself still installs nothing and adds
+  no permission: updating stays with the package manager (or the optional
+  `luci-app-vantage-updater` add-on).
 - **Tabs**: one segmented control for every level: the menu's page tabs
   (depth ≥ 3, at the top of the content column), tabs at page level, in a
   form or modal, and tabs inside a tab. Nesting shows by where a control
@@ -243,6 +254,45 @@ everywhere: theme dir `vantage`, media URL `/luci-static/vantage`, uci
   windows past about 1920 px it grows with them, keeping about 200 px
   clear on each side, up to 2400 px, so a 2K or 4K screen at 100 %
   scaling is not mostly margin.
+- **Home screen**: the router opens from a phone's home screen, or as a
+  desktop browser's installed app, in a window of its own. Every page,
+  logged in or not, links one static manifest,
+  `luci-static/vantage/manifest.json`, the same on every router: name
+  and short name "OpenWrt", `start_url` LuCI's root (`/cgi-bin/luci/`),
+  scope the whole origin, `display: standalone`, theme and background
+  colour the dark `--bg` (Graphite is dark first); its URLs are relative,
+  so they stay on the router that served it, and carry no query. Icons:
+  the logo as it is (192 and 512 px, the sizes Chrome asks for), a
+  maskable 512 px one (the tile's colour to the edges, the mark inside
+  the 40 % safe zone) and a 180 px `apple-touch-icon` (iOS takes a PNG
+  there), all drawn from `logo.svg` by `dev/icons/app-icons.js`. The
+  templates add constant meta only: `theme-color`, set by the head
+  script to the mode's `--bg` and by the theme switch after it (a
+  browser's own bars then follow the pick, not only the system's),
+  `mobile-web-app-capable` and `apple-mobile-web-app-capable`,
+  `apple-mobile-web-app-status-bar-style: default` (iOS puts the page
+  below its status bar, so the status bar's text never sits on the
+  wrong mode's bar) and `apple-mobile-web-app-title` "OpenWrt"; on a
+  logged-in page the menu script puts the hostname there, as it does in
+  the title, so the icon iOS offers to add is named after the router. The
+  login page keeps the generic name: its heading is the one place it names
+  the device. In an app window (`display-mode` standalone or fullscreen,
+  or iOS's `navigator.standalone`) there is no back button of the
+  browser's: the top bar gets one, first, while there is a page to go
+  back to; the crumbs and the rail go up and across as in a tab, and
+  links that open a new window (the release link) open the browser.
+  Safe areas: the page asks for `viewport-fit=cover`; the rail and the
+  top bar count `env(safe-area-inset-*)` in their sizes (`--rail-w`,
+  `--top-h`), so a notch on a phone's side or a status bar over the page
+  leaves them clear and what sticks under the bar moves with it; the
+  page keeps clear of a notch on the right, the phone bar of the bottom
+  inset. A browser offers to install only on a secure origin (HTTPS, or
+  the machine's own address); over plain HTTP Chrome at most adds a
+  shortcut that opens a browser tab, while Safari on iOS 26 opens any
+  page added to the home screen as a web app (`docs/INSTALL.md`). There
+  is no service worker: a router's pages are its live state, and a copy
+  kept offline would show a network that is not there; nothing else
+  changes how the pages load.
 
 ### Pages
 
@@ -453,7 +503,7 @@ layout, twice as large.
 What holds text gives way to it: a text box's line height is 1.25rem or
 1.25 em, whichever is more; two container rules are in em and move with
 the text of their own box (a path leaf drops its address column below
-27em, a chart band its "no data" label below 5.72em of its own text,
+32em, a chart band its "no data" label below 5.72em of its own text,
 60 px at the default); the Throughput chart's minute labels are
 measured once laid out, and one that runs into an end label or into
 the minute before it is hidden; a Channel Analysis label wider than the
@@ -489,12 +539,18 @@ percent smaller than the text around it so it looks the same size.
   characters at most): `tkip`, `tkip+aes` or `tkip+ccmp` makes an
   otherwise normal protocol weak, and networks are grouped by name,
   protocol label and rating. The
-  Clients tile lists Wi-Fi stations or wired hosts, switched in its head
-  where a device has both, and folds its quick filters (bands, active,
-  weak signal, new; per port for wired hosts) into a menu at the end of
-  the search box, the one in force shown as a tag in the box. Both lists
-  are in name order until a column's header is clicked; that pick is
-  kept per browser (`localStorage`), each list its own (#132: in order
+  Clients tile opens on Wi-Fi when available. Where the device has both
+  kinds, All lists stations and wired hosts together (#287). Link sorts
+  the displayed downlink rates and port speeds in the same units. Seen
+  sorts the time connected for stations and the time since a wired
+  host was last heard. In All, the whole words `wifi`, `wi-fi` and
+  `wired` filter by connection type, even in a search with other words.
+  A name such as `wifi-bridge` stays searchable as a name.
+  The Wi-Fi and Wired tabs keep their own quick
+  filters (bands, active, weak signal, new or per port) in a menu at
+  the end of the search box. The active filter appears as a tag.
+  Each list starts in name order until a column header is clicked.
+  The browser keeps that choice for each list in `localStorage` (#132: in order
   of live traffic the rows changed places at every poll). The cards of
   the narrow layout have no header and keep that order. Sorted by its
   Network column, a list that holds clients of two networks or more is
@@ -505,7 +561,12 @@ percent smaller than the text around it so it looks the same size.
   filter box and the quick filters leave the headings of the networks
   that still have a row. A wired host's network is the one its bridge
   (or bridge VLAN) or its adapter carries, else the bridge's name with
-  the VLAN; a station's is its SSID's. A paired access point's clients
+  the VLAN; on a bridge that does not filter by VLAN (its VLANs are
+  802.1q devices on it, `br-lan.10`) the bridge's table gives no host a
+  VLAN, so it is the network of the bridge or of one of those devices
+  that holds the host's address (host hints), where exactly one does
+  (#283), and its addresses are then those of that network; a station's
+  is its SSID's. A paired access point's clients
   and a station on a VLAN's interface (#164), whose network neither the
   report nor `luci.vantage wireless` names, go under a network by the
   first of their IPv4 addresses (host hints) that a network that is up
@@ -681,7 +742,7 @@ percent smaller than the text around it so it looks the same size.
   reason and a link to the page that fixes it. A radio switched off in
   the configuration is a choice: the Wi-Fi card says so, plain, and it
   never counts as needing attention. Each card carries its own icon (port,
-  CPU, memory, Wi-Fi, signal, storage), plain while all is well and in
+  CPU, memory, Wi-Fi, signal, storage, a warning sign for Restart), plain while all is well and in
   the level's colour when it needs attention, and a small picture on its
   bottom edge: the last five minutes of uplink traffic and CPU, how full
   memory (in use, then cache) and storage are, each radio's airtime where
@@ -690,6 +751,24 @@ percent smaller than the text around it so it looks the same size.
   its details, by a login that may name stations: it stays in the
   lists, and the Signal card leaves it out, of the warning and of the
   weakest. Kept on the router, beside the names.
+- **Why did it restart?** The tail of the kernel log that a panic or an
+  oops leaves in pstore (`/sys/fs/pstore/dmesg-*`, ramoops on most
+  routers) survives the restart. The plugin's `luci.vantage crash` reads
+  at most 8 records, 128 KiB each, and answers for each only its kind
+  (panic, oops, bug, watchdog), the panic's reason, the function the
+  program counter was in and its module, each only where it passes a
+  strict character rule, and the record's time; never the log, which
+  holds addresses, MACs and SSIDs. The page asks once, at load: the
+  records cannot change during one uptime. The System tile has a line
+  with the last crash kept ("Last crash: <date> · Kernel oops in
+  <function> [<module>]"), the device's details its time, cause and
+  function, or "Not kept on this device" without pstore. A Restart
+  health card (a warning) shows for the first day up when the newest
+  record came in the hour before this boot. A router without a
+  real-time clock stamps 1970 or its build date: such a time (before
+  2021) makes no card; the record's time is the device's UTC clock, and
+  the reply carries that clock (`now`) so that the time zone follows
+  from `system info`'s local time.
 - **Layout**: tiles are packed into columns (four, two or one by width);
   each tile has a column, a width and a place in the order, and stacks
   under the earlier tiles in its columns. A tile that ends above the
@@ -736,6 +815,34 @@ percent smaller than the text around it so it looks the same size.
   `tests/view.test.js` holds the two together. The line is outside the
   grid, which is all the layout measures, so showing or closing it moves
   the page as a whole and no tile.
+- **Hide details for screenshots**: a button in the dashboard's head,
+  beside Customize (an eye crossed out, `aria-pressed`), covers what
+  names the network or the people on it, so a screenshot can be shared:
+  client names and aliases, the device's hostname, MAC and IP addresses,
+  SSIDs and BSSIDs, paired access points' names and addresses, WireGuard
+  peers and their endpoints, UPnP hosts and descriptions, the Clients
+  search text and a provider tile's list rows.
+  Each such text is in an element of its own with the class `vt-sens`;
+  with the setting on, the app's root has `vt-private` and `app.css`
+  draws a solid block where the text was, as wide as the text, so the
+  layout does not move (not a blur: a short name can be read back from
+  one). Its text cannot be selected, and a name field being typed in
+  shows its caret alone. Tooltips that name something (on a `vt-sens`
+  element, or one marked `data-vt-tip="sens"`) are held in
+  `data-vt-title` while it is on and come back when it goes off; a poll
+  that writes one again is caught by a `MutationObserver` before the
+  browser can show it. The setting is kept per browser
+  (`localStorage`, `vantage.private.v1`, off unless turned on) and the
+  firewall overview honours it too (a port forward's target, a rule's
+  source addresses, the host an admin warning names). It reads nothing
+  new and needs no permission. It covers the dashboard only: the
+  theme's header (its hostname) and the command palette's results are
+  not covered, and the button's tooltip says so. Under another theme it
+  works the same. `tests/view.test.js` builds the whole dashboard from
+  the e2e harness's synthetic router, in each of its scenarios and with
+  the compact path, opens every drawer, list and quick filter, and fails
+  where a name, address, MAC or SSID of the fixture is outside a
+  `vt-sens` element or in a tooltip while the setting is on.
 - **Lines to the internet**: every up interface with a default route in
   the main table is a line, the main one first and at most four beside it.
   Lines rank by lowest metric; on a tie the kernel's own answer
@@ -892,9 +999,13 @@ percent smaller than the text around it so it looks the same size.
   call and has no tile. LuCI's plugin reads the lease file, runs `nft`
   (and, through a shell, `iptables`) and then reads the host hints, on
   every call and inside rpcd: the view asks with the slow part of the
-  poll, at most every 30 s (maps change when a client asks, and the
-  time left runs on in the browser), and after an answer that took
-  over a second ten times as long, four minutes at most. The call is a
+  poll, normally every 30 s (maps change when a client asks, and the
+  time left runs on in the browser). After a reply that took over a
+  second it waits at least 30 s and ten times the call time, up to
+  four minutes. A quick reply with an error in place of the maps or
+  unreadable rules gets one retry at the next slow poll (#205).
+  Further unreadable replies keep the normal interval until a good
+  read, as does every reply on a low-power router. The call is a
   request of its own, and a poll waits for it 2 s at most, with the
   last answer meanwhile: a slow answer holds up neither the page's
   first paint nor a poll, no second call is made beside one that is
@@ -959,11 +1070,12 @@ percent smaller than the text around it so it looks the same size.
   while every line is down marks no port. A swconfig switch's ports come from the map `luci.vantage
   wired` already returns for the wired hosts (`switches`), each once
   whatever VLANs it is in, with the link LuCI's `getSwconfigPortState`
-  reports; that call is made as before, only for a switch with hosts
-  behind it, so until then such a port's link is shown as not known
-  ("—"). A switch port has no counters here, so no traffic and no
-  errors; the hosts and the line of a switch VLAN are one port's only
-  where the VLAN has one port, or one with a link (a port tagged in
+  reports. The view asks for a switch used by an uplink or with hosts
+  behind it. The initial poll can queue the uplink's read so the next
+  poll can show its reply. Until the switch answers, its port's link
+  is shown as unknown ("—"). A switch port has no counters here, so no
+  traffic or errors. The hosts and line of a switch VLAN are one
+  port's only where the VLAN has one port, or one with a link (a port tagged in
   several such VLANs is each one's: a line on any is marked on it, and
   its hosts are those of each one's device). Limits of what the
   dashboard can read: netifd lists the devices the configuration uses,
@@ -1308,19 +1420,23 @@ percent smaller than the text around it so it looks the same size.
   left smooth, a five-second pulse would have the browser draw sixty
   frames a second, and moved from a script, each step would cost the
   page's thread a style recalculation. The ring and the beat fade in
-  those steps instead of easing out. The backdrop moves on the
+  those steps instead of easing out. Every flow dot, on every wire,
+  steps on the same instants (multiples of 50 ms on the page's clock):
+  each at its own phase, a hundred dots would still have the browser
+  draw a frame at nearly every refresh. The backdrop moves on the
   dashboard's clock (its own rate, up to 30 a second, while it draws),
   and the theme's refresh dot on its own 15 a second (the dashboard's
   frames while it runs).
 - ACL: three groups for the app, and the theme's own, below. `luci-app-vantage` (read): `system info/board`,
   `network.interface dump`, `network.device status`, `iwinfo
   info/assoclist`, `hostapd.* get_status/get_clients`, `luci-rpc
-  getHostHints`, `luci.vantage wireless/thermal/wired/routes/survey/stations`,
+  getHostHints`, `luci.vantage wireless/thermal/crash/wired/routes/survey/stations`,
   `luci.vantage.ports counters` (it starts `ethtool`, below), `umdns hosts`, `file read` of
   `/proc/stat`, `uci get` for `vantage`, and LuCI's own `luci
   getSwconfigPortState` (the link state of a swconfig switch's ports: LuCI
   runs `swconfig dev <switch> show`, the switch name quoted; the view asks
-  at most every 30 s, and only for a switch with hosts behind it); no
+  at most every 30 s for a switch used by an uplink or with hosts behind
+  it); no
   `file.exec`.
   `luci-app-vantage-rdns` (read, optional): `network.rrdns lookup`, kept
   apart because its caller chooses the DNS server and port; the view
@@ -2568,6 +2684,28 @@ measured on few devices so far.
   never an address. Its group (`luci-app-vantage-traffic`) is the only one
   that grants the call; `test_acl_policy.js` holds the plugin to those
   reads and writes and the dashboard to one call behind the check.
+- `luci-app-vantage-updater` (optional) sits in its own package and
+  admin-only permission group (`luci-app-vantage-updater`). Its three
+  methods (`status`, `check`, `upgrade`) are served by an
+  executable rpcd plugin (`luci.vantage.updater`): `status` is strictly
+  read-only (reading `/lib/apk/db/installed` or `/usr/lib/opkg/status`
+  directly and probing the job lock without waiting). `check` and `upgrade` start a
+  detached worker (`/usr/libexec/vantage/updater-worker`) under an
+  exclusive lock in `/var/run/vantage-updater` (`0700`, files `0600`,
+  root-only). The worker only invokes `/usr/bin/apk` or `/bin/opkg`
+  (never `--allow-untrusted` or `--force-*`) for already-installed
+  packages matching `^luci-(theme|app|i18n)-vantage(-[a-z0-9]+)*$`, with
+  zero caller input reaching any command line. An upgrade requires a
+  successful check within the last 30 minutes. Only `upgrade` takes an
+  argument, a confirmation ID generated on the device for that check.
+  Under the job lock the plugin matches the ID and the installed versions,
+  then consumes the ID. The worker rechecks the installed versions and
+  the cached package list before upgrading. It succeeds only if the
+  package manager exits successfully and every target reaches at least
+  its checked version. If any target advances, even on a partial failure,
+  the worker unlinks only regular files under `/tmp/luci-indexcache*` and
+  `/tmp/luci-modulecache` (never following symlinks). `test_acl_policy.js`
+  pins its ACL, menu, view, module, plugin, worker and `postrm`.
 - Built-package verification (`security-tests/verify_built_apk.js`, run by
   `dev/build/sdk-build.sh` before anything reaches `dist/`) and a
   reproducible release manifest (`dist/<release>/BUILDINFO`: commit, SDK
